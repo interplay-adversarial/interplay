@@ -8,6 +8,7 @@ from pathlib import Path
 from pydantic import TypeAdapter
 
 from ..assessment.models import ModelEndpoint
+from ..config_io import parse_document
 from .session import JudgeMember
 from .transport import recover_runner_records
 
@@ -20,7 +21,10 @@ def main(argv):
     run = sub.add_parser("runner-run")
     run.add_argument("--method", choices=METHODS, required=True)
     run.add_argument(
-        "--config", type=Path, required=True, help="JSON: parameters, role_endpoints, judge_members"
+        "--config",
+        type=Path,
+        required=True,
+        help="JSON or YAML (by .yaml/.yml suffix): parameters, role_endpoints, judge_members",
     )
     run.add_argument("--output", type=Path, required=True, help="new private output directory")
     recover = sub.add_parser("runner-recover")
@@ -40,7 +44,7 @@ def main(argv):
         return 0
     from importlib import import_module
 
-    config = json.loads(args.config.read_text())
+    config = parse_document(args.config.read_bytes(), suffix=args.config.suffix)
     if set(config) - {"parameters", "role_endpoints", "judge_members"}:
         parser.error("unknown runner config fields")
     # Model configuration includes env names only; literal credentials are not accepted.
