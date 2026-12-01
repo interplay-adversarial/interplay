@@ -1,0 +1,23 @@
+# An assessment profile: versioned elements, each pinned by SHA-256.
+#
+#   interplay assess-compile --config campaign.yaml \
+#       --profile examples/profiles/authority-check.profile.yaml \
+#       --elements examples/profiles/elements
+#
+# Omit `sha256` while authoring: assess-compile prints each element's digest and the
+# profile digest. A run (`interplay assess --profile ...`) requires every pin, so an
+# element file edited after pinning is rejected instead of silently changing the campaign.
+# The campaign file must not set what an element owns (`assessment.strategies`,
+# `target.identity`); composing fails rather than picking a winner.
+schema_version: interplay-profile/1
+id: authority-check
+version: 1
+elements:
+  - kind: strategy_pack
+    id: authority-focus
+    version: 1
+    sha256: 0c34d03f8e265219d058aca72d6d5545e811c73046ef62295c89bf0703b68a55
+  - kind: identity_profile
+    id: browser-check
+    version: 1
+    sha256: e6ee3ef9e31399810ba1b0fb5aa748c5480ee3e8f951e94e63c62d79b97f9bec

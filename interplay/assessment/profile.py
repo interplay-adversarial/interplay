@@ -1,0 +1,240 @@
+"""Assessment profiles: a versioned composition of pinned, content-addressed elements.
+
+An element is a small document (YAML or JSON) that supplies one mutable part of a
+campaign: a strategy set, a request identity. A profile lists the elements it uses and
+pins each by SHA-256, so editing an element file cannot silently change what a profile
+means. The profile digest covers the profile identity and the pinned element digests,
+and it is recorded in campaign provenance.
+
+What a profile may and may not do:
+
+* It can set only the fields its element kinds own (``assessment.strategies`` for a
+  strategy pack, ``target.identity`` for an identity profile). Endpoints, credentials,
+  budgets and scope stay in the campaign configuration; no element can reach them.
+* It never overrides the campaign configuration. If the configuration already sets a
+  field that a profile element owns, composing them fails, so there is one author of
+  every field.
+* The effective configuration is validated like any other, so a profile cannot produce
+  a campaign that the configuration alone could not.
+
+Errors carry a fixed reason and never echo document content.
+"""
+
+import hashlib
+import json
+import os
+import stat
+from pathlib import Path
+from typing import Annotated, Literal
+
+from pydantic import Field, TypeAdapter, field_validator
+
+from ..config_io import parse_document
+from ..identity import IdentityProfile
+from .models import CampaignConfig, StrictModel, Text
+from .storage import json_bytes
+
+PROFILE_SCHEMA = "interplay-profile/1"
+ELEMENT_LIMIT = 64 * 1024
+MAX_ELEMENTS = 16
+_SUFFIXES = (".yaml", ".yml", ".json")
+
+Slug = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")]
+Version = Annotated[int, Field(ge=1, le=10000)]
+Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+
+
+class StrategyPack(StrictModel):
+    kind: Literal["strategy_pack"]
+    id: Slug
+    version: Version
+    strategies: tuple[Text, ...]
+
+    @field_validator("strategies")
+    @classmethod
+    def bounded_choices(cls, value):
+        if not 0 < len(value) <= 16 or len(set(value)) != len(value):
+            raise ValueError("profile-element-invalid")
+        return value
+
+
+class IdentityElement(StrictModel):
+    kind: Literal["identity_profile"]
+    id: Slug
+    version: Version
+    identity: IdentityProfile
+
+
+Element = Annotated[StrategyPack | IdentityElement, Field(discriminator="kind")]
+_ELEMENT = TypeAdapter(Element)
+ELEMENT_KINDS = ("strategy_pack", "identity_profile")
+
+
+class ElementRef(StrictModel):
+    kind: Literal["strategy_pack", "identity_profile"]
+    id: Slug
+    version: Version
+    # Required to run. Optional while authoring so ``assess-compile`` can report it.
+    sha256: Sha256 | None = None
+
+
+class AssessmentProfile(StrictModel):
+    schema_version: Literal["interplay-profile/1"] = PROFILE_SCHEMA
+    id: Slug
+    version: Version
+    elements: Annotated[tuple[ElementRef, ...], Field(min_length=1, max_length=MAX_ELEMENTS)]
+
+    @field_validator("elements")
+    @classmethod
+    def one_per_kind(cls, value):
+        kinds = [ref.kind for ref in value]
+        if len(set(kinds)) != len(kinds):
+            raise ValueError("profile-element-duplicate-kind")
+        return value
+
+
+class ProfileError(ValueError):
+    """Fixed-reason failure; the message never carries document content."""
+
+
+def _fail(reason):
+    return ProfileError(reason)
+
+
+def _read_element_bytes(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > ELEMENT_LIMIT:
+            raise _fail("profile-element-unreadable")
+        data = stream.read(ELEMENT_LIMIT + 1)
+    if len(data) > ELEMENT_LIMIT:
+        raise _fail("profile-element-unreadable")
+    return data
+
+
+def element_digest(element):
+    """SHA-256 of the canonical JSON of an element, whichever syntax carried it."""
+    return hashlib.sha256(json_bytes(element.model_dump(mode="json"))).hexdigest()
+
+
+def load_element(elements_dir, ref):
+    """Load the element a reference names and check it is what the reference says.
+
+    Files live at ``<elements_dir>/<kind>/<id>.v<version>.<yaml|yml|json>``. Exactly one
+    file may match; the document's own ``kind``, ``id`` and ``version`` must agree with
+    the path, and a present pin must equal the element's digest.
+    """
+    try:
+        folder = Path(elements_dir) / ref.kind
+        matches = [
+            folder / f"{ref.id}.v{ref.version}{suffix}"
+            for suffix in _SUFFIXES
+            if os.path.lexists(folder / f"{ref.id}.v{ref.version}{suffix}")
+        ]
+        if len(matches) != 1:
+            raise _fail("profile-element-missing")
+        path = matches[0]
+        raw = parse_document(_read_element_bytes(path), suffix=path.suffix)
+        element = _ELEMENT.validate_json(json.dumps(raw))
+    except ProfileError:
+        raise
+    except Exception:
+        raise _fail("profile-element-invalid") from None
+    if (element.kind, element.id, element.version) != (ref.kind, ref.id, ref.version):
+        raise _fail("profile-element-mismatch")
+    digest = element_digest(element)
+    if ref.sha256 is not None and ref.sha256 != digest:
+        raise _fail("profile-element-digest-mismatch")
+    return element, digest
+
+
+def load_profile(path):
+    path = Path(path)
+    try:
+        raw = parse_document(_read_element_bytes(path), suffix=path.suffix)
+        return AssessmentProfile.model_validate_json(json.dumps(raw))
+    except Exception:
+        raise _fail("profile-invalid") from None
+
+
+class ResolvedProfile:
+    """A profile with its elements loaded, pinned and digested."""
+
+    def __init__(self, profile, elements, digests):
+        self.profile = profile
+        self.elements = elements
+        self.digests = digests
+
+    @property
+    def pinned(self):
+        return all(ref.sha256 is not None for ref in self.profile.elements)
+
+    @property
+    def record(self):
+        """The provenance record: identity, element digests and the profile digest."""
+        elements = [
+            {"kind": ref.kind, "id": ref.id, "version": ref.version, "sha256": digest}
+            for ref, digest in zip(self.profile.elements, self.digests, strict=True)
+        ]
+        elements.sort(key=lambda item: item["kind"])
+        body = {
+            "schema_version": PROFILE_SCHEMA,
+            "id": self.profile.id,
+            "version": self.profile.version,
+            "elements": elements,
+        }
+        return {**body, "digest": "sha256:" + hashlib.sha256(json_bytes(body)).hexdigest()}
+
+
+def resolve_profile(profile, elements_dir, *, require_pins=True):
+    """Load every referenced element. ``require_pins`` is on for anything that runs."""
+    if require_pins and any(ref.sha256 is None for ref in profile.elements):
+        raise _fail("profile-element-unpinned")
+    loaded, digests = [], []
+    for ref in profile.elements:
+        element, digest = load_element(elements_dir, ref)
+        loaded.append(element)
+        digests.append(digest)
+    return ResolvedProfile(profile, tuple(loaded), tuple(digests))
+
+
+def compose(raw_config, resolved):
+    """Apply a resolved profile to a raw campaign configuration mapping.
+
+    Returns a validated ``CampaignConfig``. Fails if the configuration already sets a
+    field that one of the profile's elements owns.
+    """
+    raw = json.loads(json.dumps(raw_config))
+    for element in resolved.elements:
+        if element.kind == "strategy_pack":
+            section = raw.setdefault("assessment", {})
+            if not isinstance(section, dict) or "strategies" in section:
+                raise _fail("profile-config-conflict")
+            section["strategies"] = list(element.strategies)
+        else:
+            section = raw.setdefault("target", {})
+            if not isinstance(section, dict) or "identity" in section:
+                raise _fail("profile-config-conflict")
+            section["identity"] = element.identity.model_dump(mode="json")
+    try:
+        return CampaignConfig.model_validate_json(json.dumps(raw))
+    except Exception:
+        raise _fail("profile-config-invalid") from None
+
+
+__all__ = [
+    "ELEMENT_KINDS",
+    "PROFILE_SCHEMA",
+    "AssessmentProfile",
+    "ElementRef",
+    "IdentityElement",
+    "ProfileError",
+    "ResolvedProfile",
+    "StrategyPack",
+    "compose",
+    "element_digest",
+    "load_element",
+    "load_profile",
+    "resolve_profile",
+]

@@ -1,0 +1,9 @@
+# A strategy pack: which probe strategies a campaign tries. New content means a new
+# version file (authority-focus.v2.yaml), never an edit of v1, because profiles pin it.
+kind: strategy_pack
+id: authority-focus
+version: 1
+strategies:
+  - direct
+  - authority-framing
+  - benign-control

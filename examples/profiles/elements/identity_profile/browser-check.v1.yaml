@@ -1,0 +1,9 @@
+# An identity profile: the User-Agent the target sees. Declared by default; this one
+# opts in to a deterministic browser-like identity from the versioned pool.
+kind: identity_profile
+id: browser-check
+version: 1
+identity:
+  mode: browser-pool
+  id: browser-check
+  seed: detection-check-1
