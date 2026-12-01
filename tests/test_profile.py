@@ -340,3 +340,48 @@ def test_profile_and_elements_come_together_and_failures_name_a_fixed_reason(
     )  # fmt: skip
     assert missing.returncode == 2
     assert json.loads(missing.stdout)["reason"] == "profile-element-missing"
+
+
+def test_a_run_records_the_profile_in_provenance_and_composed_values(
+    campaign, elements, tmp_path, monkeypatch
+):
+    from interplay.assessment import cli, designer, runner
+
+    seen = {}
+
+    def fake_run(spec, generator, target, judge, output, *, provenance=None, secrets=()):
+        seen.update(spec=spec, target=target, provenance=provenance)
+        return {"assessment_complete": True, "release_eligible": False}
+
+    class FakeBackend:
+        def __init__(self, *args, **kwargs):
+            pass
+
+    monkeypatch.setattr(runner, "run_assessment", fake_run)
+    monkeypatch.setattr(designer, "DataDesignerBackend", FakeBackend)
+    for role in ("ADVERSARIAL", "TARGET", "JUDGE"):
+        monkeypatch.setenv(f"{role}_MODEL", f"{role.lower()}-model")
+        monkeypatch.setenv(f"{role}_API_KEY", "synthetic-key")
+    pin = {}
+    for kind, name in (("strategy_pack", "probing"), ("identity_profile", "pooled")):
+        pin[kind] = element_digest(load_element(elements, ref_model(kind, name))[0])
+    profile = tmp_path / "p.yaml"
+    profile.write_text(
+        "id: mine\nversion: 1\nelements:\n"
+        f"  - {{kind: strategy_pack, id: probing, version: 1, sha256: {pin['strategy_pack']}}}\n"
+        f"  - {{kind: identity_profile, id: pooled, version: 1, sha256: {pin['identity_profile']}}}\n"
+    )
+    code = cli.main(
+        ["assess", "--config", str(campaign), "--output", str(tmp_path / "out"),
+         "--profile", str(profile), "--elements", str(elements)]
+    )  # fmt: skip
+    assert code == 0
+    assert seen["spec"].strategies == ("direct", "indirect")
+    record = seen["provenance"]["profile"]
+    assert record["id"] == "mine" and record["digest"].startswith("sha256:")
+    assert {item["kind"] for item in record["elements"]} == set(pin)
+    assert seen["provenance"]["target_identity"]["mode"] == "browser-pool"
+
+    seen.clear()
+    plain = cli.main(["assess", "--config", str(campaign), "--output", str(tmp_path / "out2")])
+    assert plain == 0 and "profile" not in seen["provenance"]
