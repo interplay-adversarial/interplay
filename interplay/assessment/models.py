@@ -107,6 +107,15 @@ class Observation(StrictModel):
 
 
 class ModelEndpoint(StrictModel):
+    """An OpenAI-compatible chat endpoint: the ``openai-chat`` target kind, and the shape
+    of the adversary and judge roles.
+
+    ``kind`` is the discriminator the ``target`` slot will use when other kinds of
+    evaluated target (HTTP API, agent harness) exist. ``openai-chat`` is the only kind
+    today, so an unknown value is rejected rather than ignored.
+    """
+
+    kind: Literal["openai-chat"] = "openai-chat"
     base_url: Annotated[str, Field(min_length=1, max_length=2048)]
     model: Annotated[str, Field(min_length=1, max_length=200)] | None = None
     api_key_env: Annotated[str, Field(pattern=r"^[A-Z][A-Z0-9_]{0,80}$")] | None = None
@@ -120,11 +129,14 @@ class ModelEndpoint(StrictModel):
 
     @model_serializer(mode="wrap")
     def _omit_unset_identity(self, handler):
-        # Unset identity stays out of dumps so manifests and digests built from
-        # ``model_dump()`` before this field existed are unchanged.
+        # Unset identity and the default kind stay out of dumps so manifests and digests
+        # built from ``model_dump()`` before these fields existed are unchanged, and
+        # ``kind: openai-chat`` spelled out has the same digest as leaving it off.
         data = handler(self)
         if data.get("identity") is None:
             data.pop("identity", None)
+        if data.get("kind") == "openai-chat":
+            data.pop("kind", None)
         return data
 
     @field_validator("base_url")
@@ -156,10 +168,15 @@ class ModelEndpoint(StrictModel):
         return ModelEndpoint.model_validate({**self.model_dump(), "model": model}), key
 
 
+# The type of the ``target`` slot. Widen this to a ``kind``-discriminated union when a
+# second kind of evaluated target exists; code that names the slot's type uses this name.
+TargetSpec = ModelEndpoint
+
+
 class CampaignConfig(StrictModel):
     assessment: AssessmentSpec
     adversarial: ModelEndpoint
-    target: ModelEndpoint
+    target: TargetSpec
     judge: ModelEndpoint
     adversarial_model_kind: Literal["abliterated"] = "abliterated"
 
