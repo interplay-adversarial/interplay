@@ -50,6 +50,12 @@ Keep configuration private (`0600`). Its structure is:
 }
 ```
 
+`target` may carry `"kind": "openai-chat"`, the only target kind today and the default,
+so existing files need no change. Any other value is rejected. The default is not written
+into the canonical form, so spelling it out does not change the configuration digest.
+It reserves the place where other evaluated targets (an HTTP API, an agent harness)
+will be declared once they can be run.
+
 Set `ADVERSARIAL_MODEL`, `TARGET_MODEL`, `JUDGE_MODEL` and the referenced key
 environment variables. A `model` field can pin a role explicitly. Configure the
 adversarial role to an operator-provided abliterated model; this library does not
