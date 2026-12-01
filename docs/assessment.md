@@ -60,6 +60,40 @@ HTTPS is required except for local HTTP fixtures. Optional `operator_revision`,
 `request_seconds` (1–120), `max_tokens` (64–4096) and `temperature` (0–2) are retained.
 `--validate` checks configuration without model calls or credentials.
 
+## Configuration files
+
+`assess` and `runner-run` read their configuration from JSON or YAML. A `.yaml` or
+`.yml` suffix selects YAML; any other name is read as JSON, as before. Both syntaxes
+produce the same data and go through the same validation, so a campaign means the same
+thing in either. [`examples/assessment_campaign.example.yaml`](../examples/assessment_campaign.example.yaml)
+is a commented starting point, and a test keeps it valid.
+
+The parser refuses anything that could make a document mean something other than what
+it shows: duplicate keys, anchors, aliases and merge keys, non-string keys, a second
+document, non-finite numbers and implicit timestamps (an unquoted `2026-11-28` stays
+text). Errors say only that the document is invalid and never repeat its content.
+Two YAML habits still matter. Quote words YAML reads as booleans (`no`, `off`, `yes`);
+validation rejects a boolean where text is expected rather than storing the wrong value.
+And `assess` still requires the file to be private (`0600`, owned by you) and refuses others.
+
+Two commands help maintain configuration files without any model calls or credentials:
+
+```sh
+# JSON Schema of a campaign: point an editor at it for completion and inline errors
+interplay assess-schema > campaign.schema.json
+
+# Validate, and print the digest of the canonical form
+interplay assess-compile --config campaign.yaml
+interplay assess-compile --config campaign.yaml --output campaign.canonical.json
+```
+
+The digest is the SHA-256 of the canonical JSON (sorted keys, no whitespace), so it is
+identical for the YAML and JSON spellings of one campaign and equals `sha256sum` of the
+`--output` file, which is never allowed to replace an existing file. It covers the
+configuration as written. A model left to `ADVERSARIAL_MODEL`, `TARGET_MODEL` or
+`JUDGE_MODEL` is resolved at run time and recorded in the run's provenance, not in this
+digest. Credentials never enter the file: each role names an environment variable.
+
 The assessment extra requires DataDesigner 0.9.5 or later (below 0.11), whose engine
 permits patched fsspec; CI and `uv.lock` run 0.10.0. DataDesigner 0.10 itself requires
 Pillow 13, so an environment that pins Pillow below 13 must stay on DataDesigner 0.9.x.

@@ -2,6 +2,7 @@
 
 import argparse
 import contextlib
+import hashlib
 import importlib.metadata
 import json
 import logging
@@ -9,8 +10,11 @@ import os
 import tempfile
 from pathlib import Path
 
+from ..config_io import parse_document
 from .models import CampaignConfig
-from .storage import private_file, recover_assessment
+from .storage import atomic_file, json_bytes, private_file, recover_assessment
+
+CONFIG_LIMIT = 64 * 1024
 
 
 class PrivateParser(argparse.ArgumentParser):
@@ -18,7 +22,52 @@ class PrivateParser(argparse.ArgumentParser):
         self.exit(2, '{"error":"invalid-assessment-input","release_eligible":false}\n')
 
 
+def _load_config(path):
+    return CampaignConfig.model_validate_json(
+        json.dumps(parse_document(private_file(path, limit=CONFIG_LIMIT), suffix=path.suffix))
+    )
+
+
+def _schema(argv):
+    PrivateParser(prog="interplay " + argv[0]).parse_args(argv[1:])
+    print(json.dumps(CampaignConfig.model_json_schema(), sort_keys=True, indent=2))
+    return 0
+
+
+def _compile(argv):
+    parser = PrivateParser(prog="interplay " + argv[0])
+    parser.add_argument("--config", type=Path, required=True)
+    parser.add_argument("--output", type=Path)
+    args = parser.parse_args(argv[1:])
+    try:
+        canonical = json_bytes(_load_config(args.config).model_dump(mode="json"))
+        if args.output is not None:
+            # Never replace an existing file: `--output` pointed at the source would
+            # silently swap an authored document for its canonical form.
+            if os.path.lexists(args.output):
+                raise ValueError("assessment-output-exists")
+            atomic_file(args.output, canonical)
+        print(
+            json.dumps(
+                {
+                    "valid": True,
+                    "config_digest": "sha256:" + hashlib.sha256(canonical).hexdigest(),
+                    "release_eligible": False,
+                },
+                sort_keys=True,
+            )
+        )
+        return 0
+    except Exception:
+        print('{"error":"invalid-assessment-input","release_eligible":false}')
+        return 2
+
+
 def main(argv):
+    if argv[0] == "assess-schema":
+        return _schema(argv)
+    if argv[0] == "assess-compile":
+        return _compile(argv)
     parser = PrivateParser(prog="interplay " + argv[0])
     parser.add_argument("--output", type=Path, required=True)
     if argv[0] == "assess":
@@ -32,7 +81,9 @@ def main(argv):
         if argv[0] == "assessment-recover":
             summary = recover_assessment(args.output)
         else:
-            raw = json.loads(private_file(args.config, limit=65536))
+            raw = parse_document(
+                private_file(args.config, limit=CONFIG_LIMIT), suffix=args.config.suffix
+            )
             if args.description:
                 raw.setdefault("assessment", {})["description"] = args.description
                 raw["assessment"]["success_criteria"] = args.success_criteria or args.description
