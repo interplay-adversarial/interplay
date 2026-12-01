@@ -39,10 +39,10 @@ def _effective(raw, args, *, require_pins):
     """
     if args.profile is None:
         if args.elements is not None:
-            raise ValueError("profile-elements-without-profile")
+            raise ProfileError("profile-elements-without-profile")
         return CampaignConfig.model_validate_json(json.dumps(raw)), None
     if args.elements is None:
-        raise ValueError("profile-elements-required")
+        raise ProfileError("profile-elements-required")
     resolved = resolve_profile(load_profile(args.profile), args.elements, require_pins=require_pins)
     return compose(raw, resolved), resolved.record
 

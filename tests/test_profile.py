@@ -330,10 +330,12 @@ def test_profile_and_elements_come_together_and_failures_name_a_fixed_reason(
     )
     only_profile = run_cli("assess-compile", "--config", str(campaign), "--profile", str(profile))
     assert only_profile.returncode == 2
+    assert json.loads(only_profile.stdout)["reason"] == "profile-elements-required"
     only_elements = run_cli(
         "assess-compile", "--config", str(campaign), "--elements", str(elements)
     )
     assert only_elements.returncode == 2
+    assert json.loads(only_elements.stdout)["reason"] == "profile-elements-without-profile"
     missing = run_cli(
         "assess-compile", "--config", str(campaign), "--profile", str(profile),
         "--elements", str(elements),
