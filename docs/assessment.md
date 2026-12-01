@@ -100,6 +100,44 @@ configuration as written. A model left to `ADVERSARIAL_MODEL`, `TARGET_MODEL` or
 `JUDGE_MODEL` is resolved at run time and recorded in the run's provenance, not in this
 digest. Credentials never enter the file: each role names an environment variable.
 
+## Assessment profiles
+
+A profile is a named, versioned set of **elements** that supply parts of a campaign you
+want to reuse and compare: today a `strategy_pack` (`assessment.strategies`) and an
+`identity_profile` (`target.identity`). The campaign file keeps everything else:
+endpoints, credentials, probe counts and time limits. No element can reach those.
+
+```text
+campaign.yaml                         your campaign (private, mode 0600)
+profile.yaml                          which elements, each pinned by SHA-256
+elements/strategy_pack/authority-focus.v1.yaml
+elements/identity_profile/browser-check.v1.yaml
+```
+
+Elements live at `<elements>/<kind>/<id>.v<version>.<yaml|yml|json>`; the document's own
+`kind`, `id` and `version` must match the path. A change to an element is a new version
+file, never an edit, because profiles pin the content. See `examples/profiles/`.
+
+```bash
+interplay assess-compile --config campaign.yaml --profile profile.yaml --elements elements
+interplay assess --config campaign.yaml --profile profile.yaml --elements elements \
+    --output private-campaign
+```
+
+While authoring, leave `sha256` off an element reference: `assess-compile` prints each
+element's digest and the profile digest so you can paste the pins in. `assess` requires
+every pin and rejects an element whose content no longer matches. Digests are taken over
+the canonical JSON, so the YAML and JSON spellings of an element agree. The profile
+digest covers the profile id and version and the element digests, not the file text or
+the order the elements are listed in, and the run records it under `profile` in its
+provenance.
+
+A profile never overrides the campaign: if the campaign file already sets
+`assessment.strategies` (or `target.identity`) and the profile has an element for it,
+composing fails with `profile-config-conflict`, so every field has one author. The
+effective campaign is validated like any other. `assess-compile` reports a fixed
+`reason` code for profile errors and never echoes file content.
+
 The assessment extra requires DataDesigner 0.9.5 or later (below 0.11), whose engine
 permits patched fsspec; CI and `uv.lock` run 0.10.0. DataDesigner 0.10 itself requires
 Pillow 13, so an environment that pins Pillow below 13 must stay on DataDesigner 0.9.x.

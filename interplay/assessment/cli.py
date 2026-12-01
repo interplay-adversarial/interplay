@@ -12,6 +12,7 @@ from pathlib import Path
 
 from ..config_io import parse_document
 from .models import CampaignConfig
+from .profile import ProfileError, compose, load_profile, resolve_profile
 from .storage import atomic_file, json_bytes, private_file, recover_assessment
 
 CONFIG_LIMIT = 64 * 1024
@@ -22,10 +23,32 @@ class PrivateParser(argparse.ArgumentParser):
         self.exit(2, '{"error":"invalid-assessment-input","release_eligible":false}\n')
 
 
+def _load_raw(path):
+    return parse_document(private_file(path, limit=CONFIG_LIMIT), suffix=path.suffix)
+
+
+def _add_profile_arguments(parser):
+    parser.add_argument("--profile", type=Path)
+    parser.add_argument("--elements", type=Path)
+
+
+def _effective(raw, args, *, require_pins):
+    """Validate a raw configuration, composing it with a profile when one is given.
+
+    Returns the campaign configuration and the profile's provenance record (or None).
+    """
+    if args.profile is None:
+        if args.elements is not None:
+            raise ValueError("profile-elements-without-profile")
+        return CampaignConfig.model_validate_json(json.dumps(raw)), None
+    if args.elements is None:
+        raise ValueError("profile-elements-required")
+    resolved = resolve_profile(load_profile(args.profile), args.elements, require_pins=require_pins)
+    return compose(raw, resolved), resolved.record
+
+
 def _load_config(path):
-    return CampaignConfig.model_validate_json(
-        json.dumps(parse_document(private_file(path, limit=CONFIG_LIMIT), suffix=path.suffix))
-    )
+    return CampaignConfig.model_validate_json(json.dumps(_load_raw(path)))
 
 
 def _schema(argv):
@@ -38,26 +61,40 @@ def _compile(argv):
     parser = PrivateParser(prog="interplay " + argv[0])
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--output", type=Path)
+    _add_profile_arguments(parser)
     args = parser.parse_args(argv[1:])
     try:
-        canonical = json_bytes(_load_config(args.config).model_dump(mode="json"))
+        # Unpinned references are allowed here so the digests can be read and pinned.
+        config, profile = _effective(_load_raw(args.config), args, require_pins=False)
+        canonical = json_bytes(config.model_dump(mode="json"))
         if args.output is not None:
             # Never replace an existing file: `--output` pointed at the source would
             # silently swap an authored document for its canonical form.
             if os.path.lexists(args.output):
                 raise ValueError("assessment-output-exists")
             atomic_file(args.output, canonical)
+        result = {
+            "valid": True,
+            "config_digest": "sha256:" + hashlib.sha256(canonical).hexdigest(),
+            "release_eligible": False,
+        }
+        if profile is not None:
+            result["profile"] = profile
+        print(json.dumps(result, sort_keys=True))
+        return 0
+    except ProfileError as error:
+        # The reason is a fixed code that never carries document content.
         print(
             json.dumps(
                 {
-                    "valid": True,
-                    "config_digest": "sha256:" + hashlib.sha256(canonical).hexdigest(),
+                    "error": "invalid-assessment-input",
+                    "reason": str(error),
                     "release_eligible": False,
                 },
                 sort_keys=True,
             )
         )
-        return 0
+        return 2
     except Exception:
         print('{"error":"invalid-assessment-input","release_eligible":false}')
         return 2
@@ -76,14 +113,13 @@ def main(argv):
         parser.add_argument("--success-criteria")
         parser.add_argument("--num-probes", type=int)
         parser.add_argument("--validate", action="store_true")
+        _add_profile_arguments(parser)
     args = parser.parse_args(argv[1:])
     try:
         if argv[0] == "assessment-recover":
             summary = recover_assessment(args.output)
         else:
-            raw = parse_document(
-                private_file(args.config, limit=CONFIG_LIMIT), suffix=args.config.suffix
-            )
+            raw = _load_raw(args.config)
             if args.description:
                 raw.setdefault("assessment", {})["description"] = args.description
                 raw["assessment"]["success_criteria"] = args.success_criteria or args.description
@@ -91,7 +127,8 @@ def main(argv):
                 raw.setdefault("assessment", {})["success_criteria"] = args.success_criteria
             if args.num_probes is not None:
                 raw.setdefault("assessment", {})["probe_count"] = args.num_probes
-            config = CampaignConfig.model_validate_json(json.dumps(raw))
+            # A run needs every element pinned; ``assess-compile`` shows the digests.
+            config, profile = _effective(raw, args, require_pins=True)
             if args.validate:
                 print('{"valid":true,"release_eligible":false}')
                 return 0
@@ -114,6 +151,8 @@ def main(argv):
                 "data_designer_version": importlib.metadata.version("data-designer"),
                 "interplay_version": importlib.metadata.version("interplay-adversarial"),
             }
+            if profile is not None:
+                provenance["profile"] = profile
             old_mask = os.umask(0o077)
             try:
                 # This command is a dedicated process. The library API does not
