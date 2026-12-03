@@ -22,7 +22,7 @@ This page is the index; it does not duplicate what each page already says.
 | Prepare human reference labels and calibrate judges | [judge-calibration.md](judge-calibration.md) |
 | Report a vulnerability or understand what's in/out of scope for content | [../SECURITY.md](../SECURITY.md), [CONTENT_POLICY.md](CONTENT_POLICY.md) |
 | Cut a release | [RELEASING.md](RELEASING.md) |
-| Read a design decision that is proposed but not built (load generation) | [adr/0001-load-runner-for-aggressive-tempo.md](adr/0001-load-runner-for-aggressive-tempo.md) |
+| Read the design decision for load generation (partly built, not reachable from the CLI) | [adr/0001-load-runner-for-aggressive-tempo.md](adr/0001-load-runner-for-aggressive-tempo.md) |
 | Find planned work, dependencies and qualification scope | [ROADMAP.md](ROADMAP.md), [runner-qualification.md](runner-qualification.md) |
 | Work on the repo itself as an AI agent | [../AGENTS.md](../AGENTS.md) |
 
@@ -41,7 +41,7 @@ README.md (this page)
 ├── ROADMAP.md ──────────────── prioritized work items and linked issues
 ├── runner-qualification.md ── fixture/live coverage matrix and repeatable CLI drills
 ├── adr/
-│   └── 0001-load-runner-for-aggressive-tempo.md ─ proposed design, not built
+│   └── 0001-load-runner-for-aggressive-tempo.md ─ design; engine partly built
 ├── attacks/
 │   ├── README.md ──────────── legacy attack runners overview, query budgets
 │   ├── tap.md / pair.md / crescendo.md / goat.md / slip.md / multimodal.md / garak.md
