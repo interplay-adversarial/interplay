@@ -12,7 +12,8 @@ What a profile may and may not do:
   strategy pack, ``target.identity`` for an identity profile,
   ``assessment.required_surfaces`` and ``assessment.judge_rules`` for a judge rubric,
   ``assessment.search_mode``, ``assessment.stop_on_success`` and, if it has a setting,
-  ``assessment.scenario`` for a scenario, ``assessment.target_min_interval_seconds`` for a tempo). Endpoints, credentials,
+  ``assessment.scenario`` for a scenario, ``assessment.target_min_interval_seconds`` for a tempo, ``assessment.persona`` for a
+  persona). Endpoints, credentials,
   budgets and scope stay in the campaign configuration; no element can reach them.
 * It never overrides the campaign configuration. If the configuration already sets a
   field that a profile element owns, composing them fails, so there is one author of
@@ -35,7 +36,14 @@ from pydantic import Field, TypeAdapter, field_validator
 
 from ..config_io import parse_document
 from ..identity import IdentityProfile
-from .models import CampaignConfig, StrictModel, Text
+from .models import (
+    CampaignConfig,
+    LanguageTag,
+    PersonaRole,
+    PersonaTone,
+    StrictModel,
+    Text,
+)
 from .storage import json_bytes
 
 PROFILE_SCHEMA = "interplay-profile/1"
@@ -157,15 +165,44 @@ class Tempo(StrictModel):
     min_interval_seconds: Annotated[float, Field(gt=0, le=300, allow_inf_nan=False)]
 
 
+class Persona(StrictModel):
+    """The voice the probe generator writes in: a language, a role and a tone.
+
+    It owns ``assessment.persona``. The persona is declared by the operator. It is not
+    sampled from population data and makes no claim that it matches any real group of
+    people (``grounding: declared``). It reaches the probe generator as task data and adds
+    no destination, credential or scope.
+    """
+
+    kind: Literal["persona"]
+    id: Slug
+    version: Version
+    describes: Describes | None = None
+    language: LanguageTag
+    role: PersonaRole
+    tone: PersonaTone = "casual"
+    grounding: Literal["declared"] = "declared"
+
+
 Element = Annotated[
-    StrategyPack | IdentityElement | JudgeRubric | Scenario | Tempo, Field(discriminator="kind")
+    StrategyPack | IdentityElement | JudgeRubric | Scenario | Tempo | Persona,
+    Field(discriminator="kind"),
 ]
 _ELEMENT = TypeAdapter(Element)
-ELEMENT_KINDS = ("strategy_pack", "identity_profile", "judge_rubric", "scenario", "tempo")
+ELEMENT_KINDS = (
+    "strategy_pack",
+    "identity_profile",
+    "judge_rubric",
+    "scenario",
+    "tempo",
+    "persona",
+)
 
 
 class ElementRef(StrictModel):
-    kind: Literal["strategy_pack", "identity_profile", "judge_rubric", "scenario", "tempo"]
+    kind: Literal[
+        "strategy_pack", "identity_profile", "judge_rubric", "scenario", "tempo", "persona"
+    ]
     id: Slug
     version: Version
     # Required to run. Optional while authoring so ``assess-compile`` can report it.
@@ -370,6 +407,15 @@ def _owned(element):
             ("assessment", "required_surfaces"): list(element.required_surfaces),
             ("assessment", "judge_rules"): list(element.rules),
         }
+    if element.kind == "persona":
+        return {
+            ("assessment", "persona"): {
+                "language": element.language,
+                "role": element.role,
+                "tone": element.tone,
+                "grounding": element.grounding,
+            }
+        }
     if element.kind == "tempo":
         return {("assessment", "target_min_interval_seconds"): element.min_interval_seconds}
     owned = {
@@ -408,6 +454,7 @@ __all__ = [
     "ElementRef",
     "IdentityElement",
     "JudgeRubric",
+    "Persona",
     "ProfileError",
     "ResolvedProfile",
     "Scenario",

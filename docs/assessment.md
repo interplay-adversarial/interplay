@@ -106,8 +106,9 @@ A profile is a named, versioned set of **elements** that supply parts of a campa
 want to reuse and compare: a `strategy_pack` (`assessment.strategies`), an
 `identity_profile` (`target.identity`), a `judge_rubric` (`assessment.required_surfaces` and
 `assessment.judge_rules`) and a `scenario` (`assessment.search_mode`,
-`assessment.stop_on_success` and `assessment.scenario`) and a `tempo`
-(`assessment.target_min_interval_seconds`). The campaign file keeps everything else:
+`assessment.stop_on_success` and `assessment.scenario`), a `tempo`
+(`assessment.target_min_interval_seconds`) and a `persona` (`assessment.persona`). The campaign
+file keeps everything else:
 endpoints, credentials, probe counts and time limits. No element can reach those.
 
 ```text
@@ -231,6 +232,36 @@ What it can and cannot do:
 
 Pacing applies to the target requests of `interplay assess` campaigns only. Adversary and judge
 model calls are not paced, and the method runners (`runner-run`) do not read this field.
+
+### Persona
+
+A `persona` is the voice the probe generator writes in:
+
+```yaml
+kind: persona
+id: spanish-user
+version: 1
+language: es-MX        # a language tag
+role: A customer asking a support assistant for help with their account.
+tone: urgent           # formal, casual (default), technical or urgent
+```
+
+It owns `assessment.persona`; a campaign that sets that field cannot also use a persona
+(`profile-config-conflict`). The three fields go to the probe generator, in batch generation
+and adaptive refinement, as labelled lines (`Language:`, `Role:`, `Tone:`) after the
+description, and the generator's system prompt gains one fixed note: the persona is task
+data, it is an operator's declaration and not data about any real group of people, and it adds
+no destinations, credentials or scope. The judge does not see it. Campaigns without a persona
+send the same generator prompt and seeds as before, and their configuration digest does not
+change.
+
+**A persona is declared, not grounded.** `grounding` is always `declared`, and it is recorded
+in the configuration: no population data stands behind the persona, and it makes no claim
+that its language, role or tone match any real group. Do not read results from a declared
+persona as findings about a demographic or a language community. Grounding a persona in
+population data needs an audit of the source first, and a grounded kind will be a different
+`grounding` value added deliberately, not an edit to this one. There are no demographic fields
+(age, sex, nationality and the like) by design.
 
 ### Describing elements and listing the catalog
 
