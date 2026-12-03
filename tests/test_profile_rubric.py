@@ -1,6 +1,5 @@
 """The judge_rubric element: what the judge must see and the rules it reads evidence by."""
 
-import hashlib
 import json
 
 import pytest
@@ -251,8 +250,7 @@ def test_compile_reports_a_different_digest_for_a_rubric_and_a_run_validates(tmp
     plain = json.loads(run_cli("assess-compile", "--config", str(campaign)).stdout)
     assert out["config_digest"] != plain["config_digest"]
     pin = out["profile"]["elements"][0]["sha256"]
-    assert hashlib.sha256  # digest is a SHA-256 hex string
-    assert len(pin) == 64
+    assert len(pin) == 64 and set(pin) <= set("0123456789abcdef")
     pinned = tmp_path / "pinned.yaml"
     pinned.write_text(profile.read_text().replace("version: 1}", f"version: 1, sha256: {pin}}}"))
     validated = run_cli(
