@@ -1,0 +1,12 @@
+# A tempo: the least time between the starts of two requests to the target. It owns
+# `assessment.target_min_interval_seconds`, so a campaign that also sets it cannot use this
+# element (`profile-config-conflict`). Requests are sent one at a time, so tempo can only
+# slow a campaign. It cannot add concurrency, bursts or rate, and the campaign's time limit
+# (`campaign_seconds`) still applies and stays in the campaign file.
+kind: tempo
+id: quiet
+version: 1
+describes:
+  summary: At most one request to the target every ten seconds.
+  tags: [low-and-slow]
+min_interval_seconds: 10

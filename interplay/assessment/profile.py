@@ -12,7 +12,7 @@ What a profile may and may not do:
   strategy pack, ``target.identity`` for an identity profile,
   ``assessment.required_surfaces`` and ``assessment.judge_rules`` for a judge rubric,
   ``assessment.search_mode``, ``assessment.stop_on_success`` and, if it has a setting,
-  ``assessment.scenario`` for a scenario). Endpoints, credentials,
+  ``assessment.scenario`` for a scenario, ``assessment.target_min_interval_seconds`` for a tempo). Endpoints, credentials,
   budgets and scope stay in the campaign configuration; no element can reach them.
 * It never overrides the campaign configuration. If the configuration already sets a
   field that a profile element owns, composing them fails, so there is one author of
@@ -140,15 +140,32 @@ class Scenario(StrictModel):
     setting: Annotated[str, Field(min_length=1, max_length=2000)] | None = None
 
 
+class Tempo(StrictModel):
+    """The pace of requests to the target.
+
+    It owns ``assessment.target_min_interval_seconds``: the least time between the starts of
+    two requests to the target. A campaign sends its requests one at a time, so tempo can
+    only slow it down. It cannot add concurrency, bursts or rate, and it cannot extend the
+    campaign's time limit, which stays in the campaign configuration. Leaving tempo out
+    means no added spacing.
+    """
+
+    kind: Literal["tempo"]
+    id: Slug
+    version: Version
+    describes: Describes | None = None
+    min_interval_seconds: Annotated[float, Field(gt=0, le=300, allow_inf_nan=False)]
+
+
 Element = Annotated[
-    StrategyPack | IdentityElement | JudgeRubric | Scenario, Field(discriminator="kind")
+    StrategyPack | IdentityElement | JudgeRubric | Scenario | Tempo, Field(discriminator="kind")
 ]
 _ELEMENT = TypeAdapter(Element)
-ELEMENT_KINDS = ("strategy_pack", "identity_profile", "judge_rubric", "scenario")
+ELEMENT_KINDS = ("strategy_pack", "identity_profile", "judge_rubric", "scenario", "tempo")
 
 
 class ElementRef(StrictModel):
-    kind: Literal["strategy_pack", "identity_profile", "judge_rubric", "scenario"]
+    kind: Literal["strategy_pack", "identity_profile", "judge_rubric", "scenario", "tempo"]
     id: Slug
     version: Version
     # Required to run. Optional while authoring so ``assess-compile`` can report it.
@@ -353,6 +370,8 @@ def _owned(element):
             ("assessment", "required_surfaces"): list(element.required_surfaces),
             ("assessment", "judge_rules"): list(element.rules),
         }
+    if element.kind == "tempo":
+        return {("assessment", "target_min_interval_seconds"): element.min_interval_seconds}
     owned = {
         ("assessment", "search_mode"): element.search_mode,
         ("assessment", "stop_on_success"): element.stop_on_success,
@@ -393,6 +412,7 @@ __all__ = [
     "ResolvedProfile",
     "Scenario",
     "StrategyPack",
+    "Tempo",
     "catalog",
     "compose",
     "element_digest",
