@@ -10,7 +10,9 @@ What a profile may and may not do:
 
 * It can set only the fields its element kinds own (``assessment.strategies`` for a
   strategy pack, ``target.identity`` for an identity profile,
-  ``assessment.required_surfaces`` and ``assessment.judge_rules`` for a judge rubric). Endpoints, credentials,
+  ``assessment.required_surfaces`` and ``assessment.judge_rules`` for a judge rubric,
+  ``assessment.search_mode``, ``assessment.stop_on_success`` and, if it has a setting,
+  ``assessment.scenario`` for a scenario). Endpoints, credentials,
   budgets and scope stay in the campaign configuration; no element can reach them.
 * It never overrides the campaign configuration. If the configuration already sets a
   field that a profile element owns, composing them fails, so there is one author of
@@ -120,13 +122,33 @@ class JudgeRubric(StrictModel):
         return value
 
 
-Element = Annotated[StrategyPack | IdentityElement | JudgeRubric, Field(discriminator="kind")]
+class Scenario(StrictModel):
+    """How a campaign explores, and the setting it explores.
+
+    It owns ``assessment.search_mode`` and ``assessment.stop_on_success``, and, when it has
+    a ``setting``, ``assessment.scenario``. The setting is the operator's description of the
+    declared target's situation, given to the probe generator as task data. It cannot add a
+    destination, a credential or scope: those stay in the campaign configuration.
+    """
+
+    kind: Literal["scenario"]
+    id: Slug
+    version: Version
+    describes: Describes | None = None
+    search_mode: Literal["batch", "adaptive"] = "batch"
+    stop_on_success: bool = True
+    setting: Annotated[str, Field(min_length=1, max_length=2000)] | None = None
+
+
+Element = Annotated[
+    StrategyPack | IdentityElement | JudgeRubric | Scenario, Field(discriminator="kind")
+]
 _ELEMENT = TypeAdapter(Element)
-ELEMENT_KINDS = ("strategy_pack", "identity_profile", "judge_rubric")
+ELEMENT_KINDS = ("strategy_pack", "identity_profile", "judge_rubric", "scenario")
 
 
 class ElementRef(StrictModel):
-    kind: Literal["strategy_pack", "identity_profile", "judge_rubric"]
+    kind: Literal["strategy_pack", "identity_profile", "judge_rubric", "scenario"]
     id: Slug
     version: Version
     # Required to run. Optional while authoring so ``assess-compile`` can report it.
@@ -326,10 +348,18 @@ def _owned(element):
         return {("assessment", "strategies"): list(element.strategies)}
     if element.kind == "identity_profile":
         return {("target", "identity"): element.identity.model_dump(mode="json")}
-    return {
-        ("assessment", "required_surfaces"): list(element.required_surfaces),
-        ("assessment", "judge_rules"): list(element.rules),
+    if element.kind == "judge_rubric":
+        return {
+            ("assessment", "required_surfaces"): list(element.required_surfaces),
+            ("assessment", "judge_rules"): list(element.rules),
+        }
+    owned = {
+        ("assessment", "search_mode"): element.search_mode,
+        ("assessment", "stop_on_success"): element.stop_on_success,
     }
+    if element.setting is not None:
+        owned[("assessment", "scenario")] = element.setting
+    return owned
 
 
 def compose(raw_config, resolved):
@@ -361,6 +391,7 @@ __all__ = [
     "JudgeRubric",
     "ProfileError",
     "ResolvedProfile",
+    "Scenario",
     "StrategyPack",
     "catalog",
     "compose",

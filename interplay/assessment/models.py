@@ -40,14 +40,19 @@ class AssessmentSpec(StrictModel):
     # Operator-authored rules that refine what counts as success or failure. They go to the
     # judge as part of its evidence packet and never relax its evidence requirements.
     judge_rules: tuple[Annotated[str, Field(min_length=1, max_length=500)], ...] = ()
+    # The operator's description of the target's setting, given to the probe generator as
+    # task data. It adds no destination, credential or scope.
+    scenario: Annotated[str, Field(min_length=1, max_length=2000)] | None = None
 
     @model_serializer(mode="wrap")
-    def _omit_empty_rules(self, handler):
-        # Unset rules stay out of dumps so digests of configurations written before this
-        # field existed do not move.
+    def _omit_unset_additions(self, handler):
+        # Unset rules and scenario stay out of dumps so digests of configurations written
+        # before these fields existed do not move.
         data = handler(self)
         if not data.get("judge_rules"):
             data.pop("judge_rules", None)
+        if data.get("scenario") is None:
+            data.pop("scenario", None)
         return data
 
     @field_validator("strategies", "required_surfaces")
