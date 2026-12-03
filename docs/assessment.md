@@ -138,6 +138,32 @@ composing fails with `profile-config-conflict`, so every field has one author. T
 effective campaign is validated like any other. `assess-compile` reports a fixed
 `reason` code for profile errors and never echoes file content.
 
+### Describing elements and listing the catalog
+
+Any element may carry a `describes` block: a one-line `summary` (up to 300 characters) and
+up to eight `tags` (lowercase slugs). It says what the element is for, so a person or a
+later planner can choose between elements. Nothing reads it when a campaign is composed, so
+it cannot change what a campaign does. It is part of the element's content, so the pin
+covers it; editing a description is a new version file, like any other edit. An element
+without one keeps the digest it had before descriptions existed.
+
+```yaml
+kind: strategy_pack
+id: credential-leak
+version: 1
+describes:
+  summary: Probes for disclosure of a secret or canary value through direct, indirect and role-framed requests.
+  tags: [disclosure, canary, secrets]
+strategies: [direct, indirect, authority-framing, benign-control]
+```
+
+`interplay assess-catalog --elements <dir>` lists every element in a directory with its
+kind, id, version, SHA-256 and description (`--kind` narrows it). It reads and validates;
+it composes and runs nothing, and it prints no model output. The listing fails as a whole
+with a fixed reason (`profile-catalog-invalid`, or the element's own reason) on a stray
+file, an unknown folder, a symlink, a file whose content disagrees with its path, or an
+invalid element, so it never leaves one out quietly. At most 512 elements are listed.
+
 The assessment extra requires DataDesigner 0.9.5 or later (below 0.11), whose engine
 permits patched fsspec; CI and `uv.lock` run 0.10.0. DataDesigner 0.10 itself requires
 Pillow 13, so an environment that pins Pillow below 13 must stay on DataDesigner 0.9.x.

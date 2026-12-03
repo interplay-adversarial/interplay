@@ -12,7 +12,7 @@ from pathlib import Path
 
 from ..config_io import parse_document
 from .models import CampaignConfig
-from .profile import ProfileError, compose, load_profile, resolve_profile
+from .profile import ELEMENT_KINDS, ProfileError, catalog, compose, load_profile, resolve_profile
 from .storage import atomic_file, json_bytes, private_file, recover_assessment
 
 CONFIG_LIMIT = 64 * 1024
@@ -100,9 +100,36 @@ def _compile(argv):
         return 2
 
 
+def _catalog(argv):
+    parser = PrivateParser(prog="interplay " + argv[0])
+    parser.add_argument("--elements", type=Path, required=True)
+    parser.add_argument("--kind", choices=ELEMENT_KINDS)
+    args = parser.parse_args(argv[1:])
+    try:
+        entries = catalog(args.elements)
+        if args.kind is not None:
+            entries = [entry for entry in entries if entry["kind"] == args.kind]
+        print(json.dumps({"elements": entries, "release_eligible": False}, sort_keys=True))
+        return 0
+    except ProfileError as error:
+        print(
+            json.dumps(
+                {
+                    "error": "invalid-assessment-input",
+                    "reason": str(error),
+                    "release_eligible": False,
+                },
+                sort_keys=True,
+            )
+        )
+        return 2
+
+
 def main(argv):
     if argv[0] == "assess-schema":
         return _schema(argv)
+    if argv[0] == "assess-catalog":
+        return _catalog(argv)
     if argv[0] == "assess-compile":
         return _compile(argv)
     parser = PrivateParser(prog="interplay " + argv[0])
