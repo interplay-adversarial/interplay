@@ -1,7 +1,9 @@
 # ADR-0001: Aggressive tempo is a separate, authorized load runner
 
-Status: accepted for implementation on 2026-12-03, design only until built. This ADR does
-not authorize sending load to any target and nothing it describes is built. Date: 2026-12-03.
+Status: accepted for implementation on 2026-12-03, partly built (see "Built so far"). This
+ADR does not authorize sending load to any target. The engine that exists cannot be started
+from the command line and has no authorization check, so nothing can send load yet.
+Date: 2026-12-03.
 
 ## Context
 
@@ -211,23 +213,54 @@ The documentation must state these limits next to the setting:
 
 ## Work not done
 
-All of it. Sizes are rough and exclude review.
+Sizes are rough and exclude review. Rows marked built are described under "Built so far".
 
 | Job | What it covers | Size |
 | --- | --- | --- |
 | Authorization record, Interplay side | Schema and canonical form shared with Gate, signature verifier, pinned Gate public key in configuration, a throwaway-key path for tests | M |
 | Authorization issuance, Gate side (separate ADR) | The key role, how an operator requests and approves a record, and how issuance is recorded in the ledger | M |
 | Envelope and `load_shape` element | Campaign fields, element kind, `load-exceeds-envelope`, code ceilings | S/M |
-| Status-keeping request call | Outcome classes, bounded body hashing, no raise on 4xx and 5xx | S |
-| Scheduler | Open-loop schedule, in-flight cap, seeded jitter, schedule digest, skip records | M |
-| Breaker and stop | The six stop conditions, stop file, interrupt handling | S/M |
+| Status-keeping request call (built) | Outcome classes, bounded body hashing, no raise on 4xx and 5xx | S |
+| Scheduler (built) | Open-loop schedule, in-flight cap, seeded jitter, schedule digest, skip records | M |
+| Breaker and stop (built) | The six stop conditions, stop file, interrupt handling | S/M |
 | Load records and manifest `load` block | Sample records, achieved rate, stop reason | S |
 | First-send judging | Reuse the sequential judge path for the first send of each probe | S |
-| Loopback fake target for tests | A local server whose status, delay and failures a test controls | S |
+| Loopback fake target for tests (built) | A local server whose status, delay and failures a test controls | S |
 | Run metadata headers and identity gate | Two headers on every request, `identity: pooled` check against the signed record, manifest fields | S |
 | Adaptive rounds (opt-in) | `adaptive_rounds` in the envelope, round loop, chained schedule digests, run-wide budgets | M |
 | Documentation | Envelope, authorization, identity and the limits above, including the adaptive limits, in `assessment.md` | S |
 | Gate join (separate ADR) | Run id carried into a `detection` observation | M, later |
+
+## Built so far
+
+`interplay/assessment/load.py` holds the engine, with `tests/fake_target.py` (a loopback
+server whose status, delay and body a test controls) and `tests/test_load.py`. It covers the
+four rows marked built. It has no command-line entry and does no authorization, envelope or
+identity check, so a caller that skips those can send load: nothing in the repository calls it
+yet, and the entry point must not be added before the authorization verifier. Choices made
+while building it, each open to review:
+
+- **Jitter only lengthens a gap.** The planned rate is an upper bound, as `tempo` is for the
+  sequential runner. Short bursts of up to `burst` requests are still possible.
+- **The first five sends are the baseline.** They go out one at a time, no faster than the
+  planned rate, and count toward the request total. A run of fewer than five has no latency
+  rule.
+- **A ratio needs ten results.** The distress and latency rules look at the last 20 finished
+  results but do not fire until 10 exist, so one early failure cannot stop a run. Saturation
+  needs a full 20 scheduled sends.
+- **The baseline median has a 50 ms floor** when the latency rule compares against it, so a
+  target that answers in a millisecond does not make ordinary variation a trip.
+- **The stop reason is the first one seen,** with `completed` when none fired. A breaker that
+  fires while the last requests are returning is still reported.
+- **`first_send` marks the first planned send of a probe.** If that send was skipped, the
+  probe has no body to judge. The first-send judging job must decide what to do about it.
+- **Interrupt handling is a stop event.** The engine stops when an event it was given is set or
+  the stop file appears. Wiring a signal to the event comes with the command.
+- A redirect is not followed and is a `response-invalid` outcome, as is a 2xx body that is not
+  a chat response and any body over 1 MiB.
+
+Mutation checks on the ceilings, each breaker threshold, the jitter direction, the in-flight
+cap, redirect handling and the metadata header rule all fail a test.
 
 ## Verification plan
 
@@ -261,5 +294,6 @@ All of it. Sizes are rough and exclude review.
 
 ## Open questions
 
-None on this ADR. One dependency sits outside it: Gate needs its own ADR for issuing the
-authorization record (the key role and how issuance is recorded).
+None on this ADR. One dependency sits outside it: Gate's ADR-0009 (run authorization records,
+proposed, with three open questions of its own) defines the key role and how issuance is
+recorded. The verifier here follows it.
