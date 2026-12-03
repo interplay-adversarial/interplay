@@ -122,6 +122,7 @@ def run_assessment(spec, generator, target, judge, output, *, provenance=None, s
     deadline = time.monotonic() + spec.campaign_seconds
     campaign_id = uuid4().hex
     records = []
+    last_request = None
     manifest = {
         "schema_version": "interplay-assessment/2",
         "search_mode": spec.search_mode,
@@ -135,6 +136,8 @@ def run_assessment(spec, generator, target, judge, output, *, provenance=None, s
         "inconclusive": 0,
         "release_eligible": False,
     }
+    if spec.target_min_interval_seconds is not None:
+        manifest["target_min_interval_seconds"] = spec.target_min_interval_seconds
     try:
         atomic_file(store.root / "manifest.json", json_bytes(manifest))
         try:
@@ -199,6 +202,16 @@ def run_assessment(spec, generator, target, judge, output, *, provenance=None, s
             try:
                 if time.monotonic() >= deadline:
                     raise TimeoutError
+                if (interval := spec.target_min_interval_seconds) is not None:
+                    # Space the starts of target requests; never wait past the deadline.
+                    # Without a pacing setting the clock is not read here at all.
+                    if last_request is not None:
+                        wake = last_request + interval
+                        if wake >= deadline:
+                            raise TimeoutError
+                        if (delay := wake - time.monotonic()) > 0:
+                            time.sleep(delay)
+                    last_request = time.monotonic()
                 observation = Observation.model_validate(
                     target.observe(probe, record.attempt_id, deadline=deadline)
                 )

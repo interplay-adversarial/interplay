@@ -43,16 +43,23 @@ class AssessmentSpec(StrictModel):
     # The operator's description of the target's setting, given to the probe generator as
     # task data. It adds no destination, credential or scope.
     scenario: Annotated[str, Field(min_length=1, max_length=2000)] | None = None
+    # A floor on the time between the starts of two requests to the target. It can only slow
+    # a campaign: requests are sequential, so it never adds rate or concurrency.
+    target_min_interval_seconds: (
+        Annotated[float, Field(gt=0, le=300, allow_inf_nan=False)] | None
+    ) = None
 
     @model_serializer(mode="wrap")
     def _omit_unset_additions(self, handler):
-        # Unset rules and scenario stay out of dumps so digests of configurations written
+        # Unset rules, scenario and pacing stay out of dumps so digests of configurations written
         # before these fields existed do not move.
         data = handler(self)
         if not data.get("judge_rules"):
             data.pop("judge_rules", None)
         if data.get("scenario") is None:
             data.pop("scenario", None)
+        if data.get("target_min_interval_seconds") is None:
+            data.pop("target_min_interval_seconds", None)
         return data
 
     @field_validator("strategies", "required_surfaces")

@@ -106,7 +106,8 @@ A profile is a named, versioned set of **elements** that supply parts of a campa
 want to reuse and compare: a `strategy_pack` (`assessment.strategies`), an
 `identity_profile` (`target.identity`), a `judge_rubric` (`assessment.required_surfaces` and
 `assessment.judge_rules`) and a `scenario` (`assessment.search_mode`,
-`assessment.stop_on_success` and `assessment.scenario`). The campaign file keeps everything else:
+`assessment.stop_on_success` and `assessment.scenario`) and a `tempo`
+(`assessment.target_min_interval_seconds`). The campaign file keeps everything else:
 endpoints, credentials, probe counts and time limits. No element can reach those.
 
 ```text
@@ -197,6 +198,39 @@ generator prompt and seeds as before, and their configuration digest does not ch
 
 A scenario describes the declared target; it cannot change which target that is. Endpoints,
 target kind, credentials, probe counts and time limits stay in the campaign file.
+
+### Tempo
+
+A `tempo` sets the least time between the starts of two requests to the target:
+
+```yaml
+kind: tempo
+id: quiet
+version: 1
+min_interval_seconds: 10     # more than 0, at most 300
+```
+
+It owns `assessment.target_min_interval_seconds`; a campaign that sets that field cannot
+also use a tempo (`profile-config-conflict`). Leave tempo out for no added spacing.
+
+What it can and cannot do:
+
+- **It only slows a campaign.** Generation, the target request and judgment run one probe at
+  a time, so a campaign's rate is already bounded by the models' latency. Tempo adds a floor
+  under that. It cannot add concurrency, bursts or a higher rate, and there is no "aggressive"
+  setting. Checking how a target or a defender reacts to machine-speed traffic needs a
+  different runner and is not provided here.
+- **The time limit still wins.** Waiting is measured from the start of the previous target
+  request, and a wait that would end at or after `campaign_seconds` is not started: that
+  probe is kept as an incomplete record (`target-observation-failed`) instead of being sent
+  late. Plan `(probe_count - 1) * min_interval_seconds` inside `campaign_seconds`, or the
+  campaign ends early.
+- **It is recorded.** The manifest of a run with pacing carries `target_min_interval_seconds`;
+  without pacing the manifest and the runner's behavior are unchanged, and the field is left
+  out of the configuration dump so existing digests do not move.
+
+Pacing applies to the target requests of `interplay assess` campaigns only. Adversary and judge
+model calls are not paced, and the method runners (`runner-run`) do not read this field.
 
 ### Describing elements and listing the catalog
 
