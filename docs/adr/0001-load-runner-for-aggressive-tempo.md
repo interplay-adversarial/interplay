@@ -67,15 +67,23 @@ envelope, or the signature does not verify. **There is no exemption for loopback
 port forwarder (an SSH tunnel, `socat`, a cluster port-forward) makes a loopback address
 end on a remote host, and the runner cannot tell, so an exemption would let a remote target
 be loaded with no record. Tests and local trials use a record signed with a throwaway key
-against a fake target, which also exercises the authorization path in every test. Which key verifies the
-signature and which tool makes the record is open (see Open questions). The record is a
-statement by an operator. It does not prove they own the target, and the documentation must
-say so.
+against a fake target, which also exercises the authorization path in every test.
+
+**Gate issues the record and Interplay verifies it.** The record is an authorized-run
+attestation issued by Gate and signed with a key Gate holds for this purpose. That key is a
+new role, not the ledger's recorder or approver keys, and its details belong in Gate's own
+ADR. Interplay holds no signing key and never issues a record. It verifies the signature
+against a Gate public key pinned in the operator's configuration and refuses on any failure,
+including a missing or unpinned key. Tests pin a throwaway public key in the same place. The
+record id is what a later Gate `detection` observation joins on. The record is a statement
+by an operator, approved through Gate. It does not prove they own the target, and the
+documentation must say so.
 
 **6. Hard ceilings in code.** Whatever the file says, the runner refuses values above fixed
-limits. Initial values, to be reviewed: concurrency 16, 50 requests per second, 1000 requests
-per run, a 3600-second window. Raising a ceiling is a code change and a review, not a
-configuration edit.
+limits. Initial values, set by William on 2026-12-03: 4 concurrent requests, 8 requests per
+second, 100 requests per run, and a 3600-second window. A burst cannot exceed the concurrency
+ceiling, because the in-flight cap would skip the excess. Raising a ceiling is a code change
+and a review, not a configuration edit.
 
 **7. Probes are sent more than once; judging is not.** A run sends the generated probes in
 rotation until the request count is reached. Only the **first** send of each probe is judged,
@@ -167,7 +175,8 @@ All of it. Sizes are rough and exclude review.
 
 | Job | What it covers | Size |
 | --- | --- | --- |
-| Authorization record | Schema, canonical form, signature scheme and verifier; a throwaway-key path for tests | M |
+| Authorization record, Interplay side | Schema and canonical form shared with Gate, signature verifier, pinned Gate public key in configuration, a throwaway-key path for tests | M |
+| Authorization issuance, Gate side (separate ADR) | The key role, how an operator requests and approves a record, and how issuance is recorded in the ledger | M |
 | Envelope and `load_shape` element | Campaign fields, element kind, `load-exceeds-envelope`, code ceilings | S/M |
 | Status-keeping request call | Outcome classes, bounded body hashing, no raise on 4xx and 5xx | S |
 | Scheduler | Open-loop schedule, in-flight cap, seeded jitter, schedule digest, skip records | M |
@@ -191,19 +200,16 @@ All of it. Sizes are rough and exclude review.
 - A run without these inputs produces output byte-identical to today's sequential runner, and
   existing digests do not move.
 
+## Decided on 2026-12-03
+
+- **Starting ceilings:** 4 concurrent requests, 8 requests per second, 100 requests per run.
+- **Authorization authority:** Gate issues the record and Interplay verifies it (decision 5).
+- **Local trials:** every load run needs a record, including local ones, signed with a
+  throwaway key. There is no test-only mode.
+- **Building it:** yes, once questions 1 and 2 below are settled. Nothing is built yet.
+
 ## Open questions
 
-1. **Ceilings.** Are 16 concurrent, 50 requests per second and 1000 requests per run the
-   right starting limits?
-2. **Who verifies authorization.** Interplay can verify a signature with a public key the
-   operator supplies, or Gate can issue and verify it as part of an authorized-run
-   attestation. The first is simpler. The second keeps one trust root. Not decided.
-3. **Authorization for local trials.** With no loopback exemption, every local test needs a
-   record signed with a throwaway key. Is that acceptable, or should a clearly marked
-   test-only mode with lower ceilings exist? Any such mode must not rely on a loopback check.
-4. **Identity.** Load mode accepts only the declared identity. Should a later version allow
+1. **Identity.** Load mode accepts only the declared identity. Should a later version allow
    pooled identities for an authorized detection experiment?
-5. **Adaptive search in rounds.** Defer, or include in the first version?
-6. **Whether to build it at all now.** Nothing in the current backlog depends on it. The
-   detection track it feeds is not built, so the load runner would produce client-side
-   evidence only until that exists.
+2. **Adaptive search in rounds.** Defer to a later version, or include in the first?
