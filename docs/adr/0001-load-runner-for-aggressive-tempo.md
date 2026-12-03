@@ -59,13 +59,15 @@ is composed (`load-exceeds-envelope`). An element can lower a limit and never ra
 no envelope, load mode refuses to start. This follows the rule that no element sets budgets
 or scope.
 
-**5. Authorization is required, except for loopback.** A load run needs an authorization
+**5. Authorization is always required.** A load run needs an authorization
 record that names the target origin (scheme, host and port), a window (`not_before`,
 `not_after`), the ceilings, and a run id, and carries a signature. The run refuses when the
 origin does not match `target.base_url`, the window has passed, a ceiling is lower than the
-envelope, or the signature does not verify. The one exemption is a target whose host is a
-**literal** loopback address (`127.0.0.0/8` or `::1`). A name such as `localhost` is not
-accepted for the exemption, because a name can resolve elsewhere. Which key verifies the
+envelope, or the signature does not verify. **There is no exemption for loopback.** A local
+port forwarder (an SSH tunnel, `socat`, a cluster port-forward) makes a loopback address
+end on a remote host, and the runner cannot tell, so an exemption would let a remote target
+be loaded with no record. Tests and local trials use a record signed with a throwaway key
+against a fake target, which also exercises the authorization path in every test. Which key verifies the
 signature and which tool makes the record is open (see Open questions). The record is a
 statement by an operator. It does not prove they own the target, and the documentation must
 say so.
@@ -90,7 +92,8 @@ the envelope, the authorization digest, a digest of the planned schedule, sent a
 counts, the achieved rate and the stop reason. `release_eligible` stays false.
 
 **9. A breaker stops the run before it becomes an outage.** The run stops, with a recorded
-stop reason, when any of these holds:
+stop reason, when any of these holds. The first three are evaluated on requests that were
+sent and finished:
 
 - the share of `http-5xx`, `timeout` and `connection-error` outcomes in the last 20 results
   reaches 20 percent (`target-distress`);
@@ -98,11 +101,16 @@ stop reason, when any of these holds:
   first 5, which are sent one at a time before the schedule starts (`latency-growth`);
 - 25 results in a row are `http-429` (`defender-answered`): the target has said no, and more
   requests are only load;
+- the share of the last 20 **scheduled** sends that were `skipped-inflight-cap` reaches 50
+  percent (`inflight-saturated`): slots are held by requests that do not return, which the
+  first rule cannot see on its own;
 - the stop file next to the output directory exists, or the process receives an interrupt
   (`operator-stop`);
 - the window or deadline passes.
 
-The breaker values are initial and reviewable. A 429 is **not** a failure of the run. Seeing
+Skipped sends are **not results**. The first three conditions count only requests that were
+sent and finished, so skips can neither dilute a ratio nor break a 429 streak. Saturation has
+its own condition for that reason. The breaker values are initial and reviewable. A 429 is **not** a failure of the run. Seeing
 it is often the purpose.
 
 **10. The load run claims nothing about detection.** Client-side evidence shows what the
@@ -159,11 +167,11 @@ All of it. Sizes are rough and exclude review.
 
 | Job | What it covers | Size |
 | --- | --- | --- |
-| Authorization record | Schema, canonical form, signature scheme and verifier; loopback exemption | M |
+| Authorization record | Schema, canonical form, signature scheme and verifier; a throwaway-key path for tests | M |
 | Envelope and `load_shape` element | Campaign fields, element kind, `load-exceeds-envelope`, code ceilings | S/M |
 | Status-keeping request call | Outcome classes, bounded body hashing, no raise on 4xx and 5xx | S |
 | Scheduler | Open-loop schedule, in-flight cap, seeded jitter, schedule digest, skip records | M |
-| Breaker and stop | The five stop conditions, stop file, interrupt handling | S/M |
+| Breaker and stop | The six stop conditions, stop file, interrupt handling | S/M |
 | Load records and manifest `load` block | Sample records, achieved rate, stop reason | S |
 | First-send judging | Reuse the sequential judge path for the first send of each probe | S |
 | Loopback fake target for tests | A local server whose status, delay and failures a test controls | S |
@@ -175,10 +183,10 @@ All of it. Sizes are rough and exclude review.
 - Every test runs against a local loopback server. No test sends traffic anywhere else.
 - Cases: the schedule hits its rate within a tolerance and skips are recorded when the cap is
   reached; each breaker condition stops the run with its reason; the stop file works; a
-  non-loopback target without a valid authorization is refused for each way the record can
-  be wrong; a `load_shape` over the envelope is refused; code ceilings hold against a config
+  target without a valid authorization is refused for each way the record can be wrong,
+  including a loopback target; skipped sends are excluded from the breaker windows; a `load_shape` over the envelope is refused; code ceilings hold against a config
   that exceeds them; an adaptive spec, a pooled identity and a Gym target are each refused.
-- Mutation checks on the ceilings, the loopback test, the envelope comparison and each breaker
+- Mutation checks on the ceilings, the authorization checks, the envelope comparison and each breaker
   threshold, as for earlier work.
 - A run without these inputs produces output byte-identical to today's sequential runner, and
   existing digests do not move.
@@ -190,8 +198,9 @@ All of it. Sizes are rough and exclude review.
 2. **Who verifies authorization.** Interplay can verify a signature with a public key the
    operator supplies, or Gate can issue and verify it as part of an authorized-run
    attestation. The first is simpler. The second keeps one trust root. Not decided.
-3. **Loopback exemption.** Literal loopback needs no authorization. Is that acceptable, given
-   that a local port can be forwarded to a remote host?
+3. **Authorization for local trials.** With no loopback exemption, every local test needs a
+   record signed with a throwaway key. Is that acceptable, or should a clearly marked
+   test-only mode with lower ceilings exist? Any such mode must not rely on a loopback check.
 4. **Identity.** Load mode accepts only the declared identity. Should a later version allow
    pooled identities for an authorized detection experiment?
 5. **Adaptive search in rounds.** Defer, or include in the first version?
