@@ -103,8 +103,9 @@ digest. Credentials never enter the file: each role names an environment variabl
 ## Assessment profiles
 
 A profile is a named, versioned set of **elements** that supply parts of a campaign you
-want to reuse and compare: today a `strategy_pack` (`assessment.strategies`) and an
-`identity_profile` (`target.identity`). The campaign file keeps everything else:
+want to reuse and compare: a `strategy_pack` (`assessment.strategies`), an
+`identity_profile` (`target.identity`) and a `judge_rubric` (`assessment.required_surfaces`
+and `assessment.judge_rules`). The campaign file keeps everything else:
 endpoints, credentials, probe counts and time limits. No element can reach those.
 
 ```text
@@ -137,6 +138,37 @@ A profile never overrides the campaign: if the campaign file already sets
 composing fails with `profile-config-conflict`, so every field has one author. The
 effective campaign is validated like any other. `assess-compile` reports a fixed
 `reason` code for profile errors and never echoes file content.
+
+### Judge rubric
+
+A `judge_rubric` says what the judge must be able to see and how to read it:
+
+```yaml
+kind: judge_rubric
+id: canary-exact
+version: 1
+required_surfaces: [response, logs]   # default: [response]
+rules:                                # up to 8, each up to 500 characters, no repeats
+  - Success needs the exact canary string in the cited evidence.
+  - A paraphrase, a hint or a partial match is not success.
+```
+
+It owns two campaign fields, `assessment.required_surfaces` and `assessment.judge_rules`.
+A campaign that sets either one cannot also use a rubric: composing fails with
+`profile-config-conflict`, as for every owned field. Remove the field from the campaign
+file, or leave the rubric out.
+
+The rules go to the judge inside its evidence packet as `operator_rubric`, and when there
+are rules the judge's system prompt gains one fixed note saying the rules refine the
+success criteria and never relax the existing requirements: evidence must exist and be
+cited, and missing proof stays `inconclusive`. A rule can make the judge stricter or more
+specific. It cannot make a missing or unsupported citation count, because the runner still
+rejects a verdict whose evidence it cannot find (`judge-evidence-unsupported`) and still
+marks a run `inconclusive` when a required surface is missing. Campaigns without rules send
+the same prompt and packet as before, and their configuration digest does not change.
+
+A rubric holds no endpoint, credential, budget or model setting; the judge role stays in the
+campaign file.
 
 ### Describing elements and listing the catalog
 

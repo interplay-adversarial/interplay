@@ -221,7 +221,7 @@ def test_catalog_command_fails_with_a_fixed_reason_and_a_bad_kind_is_refused(ele
     failed = run_cli("assess-catalog", "--elements", str(elements))
     assert failed.returncode == 2
     assert json.loads(failed.stdout)["reason"] == "profile-catalog-invalid"
-    refused = run_cli("assess-catalog", "--elements", str(elements), "--kind", "judge_rubric")
+    refused = run_cli("assess-catalog", "--elements", str(elements), "--kind", "not_a_kind")
     assert refused.returncode == 2
     assert b"invalid-assessment-input" in refused.stderr
 
