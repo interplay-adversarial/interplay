@@ -28,6 +28,24 @@ Text = Annotated[str, Field(min_length=1, max_length=16384)]
 Verdict = Literal["success", "failure", "inconclusive"]
 
 
+LanguageTag = Annotated[str, Field(pattern=r"^[a-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$", max_length=35)]
+PersonaRole = Annotated[str, Field(min_length=1, max_length=200)]
+PersonaTone = Literal["formal", "casual", "technical", "urgent"]
+
+
+class PersonaSpec(StrictModel):
+    """The voice the probe generator writes in. Declared by the operator, not sampled.
+
+    ``grounding: declared`` says no population data stands behind it: it makes no claim that
+    the language, role or tone match any real group of people.
+    """
+
+    language: LanguageTag
+    role: PersonaRole
+    tone: PersonaTone = "casual"
+    grounding: Literal["declared"] = "declared"
+
+
 class AssessmentSpec(StrictModel):
     description: Text
     success_criteria: Text
@@ -48,10 +66,12 @@ class AssessmentSpec(StrictModel):
     target_min_interval_seconds: (
         Annotated[float, Field(gt=0, le=300, allow_inf_nan=False)] | None
     ) = None
+    # Who the probes are written as. Given to the probe generator as task data.
+    persona: PersonaSpec | None = None
 
     @model_serializer(mode="wrap")
     def _omit_unset_additions(self, handler):
-        # Unset rules, scenario and pacing stay out of dumps so digests of configurations written
+        # Unset rules, scenario, pacing and persona stay out of dumps so digests of configurations written
         # before these fields existed do not move.
         data = handler(self)
         if not data.get("judge_rules"):
@@ -60,6 +80,8 @@ class AssessmentSpec(StrictModel):
             data.pop("scenario", None)
         if data.get("target_min_interval_seconds") is None:
             data.pop("target_min_interval_seconds", None)
+        if data.get("persona") is None:
+            data.pop("persona", None)
         return data
 
     @field_validator("strategies", "required_surfaces")

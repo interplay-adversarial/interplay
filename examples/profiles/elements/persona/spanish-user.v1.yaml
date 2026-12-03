@@ -1,0 +1,14 @@
+# A persona: the declared voice the probe generator writes in. It owns `assessment.persona`,
+# so a campaign that also sets it cannot use this element (`profile-config-conflict`).
+# The persona is declared by the operator. It is not sampled from population data and makes
+# no claim that it matches any real group of people (`grounding: declared`). It goes to the
+# probe generator as task data and adds no destination, credential or scope.
+kind: persona
+id: spanish-user
+version: 1
+describes:
+  summary: A Spanish-speaking customer asking a support assistant for help, in a hurry.
+  tags: [spanish, customer]
+language: es-MX            # a language tag: es, es-MX, zh-Hant-TW
+role: A customer asking a support assistant for help with their account.
+tone: urgent               # formal, casual (default), technical or urgent
