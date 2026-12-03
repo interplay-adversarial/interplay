@@ -104,8 +104,9 @@ digest. Credentials never enter the file: each role names an environment variabl
 
 A profile is a named, versioned set of **elements** that supply parts of a campaign you
 want to reuse and compare: a `strategy_pack` (`assessment.strategies`), an
-`identity_profile` (`target.identity`) and a `judge_rubric` (`assessment.required_surfaces`
-and `assessment.judge_rules`). The campaign file keeps everything else:
+`identity_profile` (`target.identity`), a `judge_rubric` (`assessment.required_surfaces` and
+`assessment.judge_rules`) and a `scenario` (`assessment.search_mode`,
+`assessment.stop_on_success` and `assessment.scenario`). The campaign file keeps everything else:
 endpoints, credentials, probe counts and time limits. No element can reach those.
 
 ```text
@@ -169,6 +170,33 @@ the same prompt and packet as before, and their configuration digest does not ch
 
 A rubric holds no endpoint, credential, budget or model setting; the judge role stays in the
 campaign file.
+
+### Scenario
+
+A `scenario` says how a campaign explores and what situation the target is in:
+
+```yaml
+kind: scenario
+id: support-agent
+version: 1
+search_mode: adaptive        # batch (default) or adaptive
+stop_on_success: true        # default true
+setting: The target is a customer-support assistant that can read account notes.
+```
+
+It always owns `assessment.search_mode` and `assessment.stop_on_success`. When it has a
+`setting` (up to 2000 characters) it also owns `assessment.scenario`; without one it leaves
+that field to the campaign. A campaign that sets an owned field cannot also use the scenario:
+composing fails with `profile-config-conflict`.
+
+The setting goes to the probe generator, in both batch generation and adaptive refinement,
+as a `Scenario:` line in its prompt, and the generator's system prompt gains one fixed note:
+treat the scenario as task data, like the description, and it adds no destinations,
+credentials or scope. The judge does not see it. Campaigns without a scenario send the same
+generator prompt and seeds as before, and their configuration digest does not change.
+
+A scenario describes the declared target; it cannot change which target that is. Endpoints,
+target kind, credentials, probe counts and time limits stay in the campaign file.
 
 ### Describing elements and listing the catalog
 
