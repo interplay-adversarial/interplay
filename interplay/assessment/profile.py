@@ -178,7 +178,9 @@ def load_element(elements_dir, ref):
     return element, digest
 
 
-_ELEMENT_FILE = re.compile(r"^(?P<id>[a-z0-9][a-z0-9-]{0,63})\.v(?P<version>[1-9][0-9]{0,3})$")
+_ELEMENT_FILE = re.compile(
+    r"^(?P<id>[a-z0-9][a-z0-9-]{0,63})\.v(?P<version>[1-9][0-9]{0,3}|10000)$"
+)
 MAX_CATALOG = 512
 
 

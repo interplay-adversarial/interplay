@@ -247,3 +247,16 @@ def test_versions_are_listed_in_numeric_order(tmp_path):
             f"kind: strategy_pack\nid: p\nversion: {version}\nstrategies: [direct]\n",
         )
     assert [e["version"] for e in catalog(root)] == [1, 2, 10]
+
+
+def test_the_highest_allowed_version_is_listed_and_one_above_it_is_refused(tmp_path):
+    root = tmp_path / "elements"
+    put(
+        root,
+        "strategy_pack",
+        "p.v10000.yaml",
+        "kind: strategy_pack\nid: p\nversion: 10000\nstrategies: [direct]\n",
+    )
+    assert [e["version"] for e in catalog(root)] == [10000]
+    put(root, "strategy_pack", "q.v10001.yaml", PACK.replace("probing", "q"))
+    assert reason(catalog, root) == "profile-catalog-invalid"
