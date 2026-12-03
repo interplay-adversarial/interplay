@@ -23,6 +23,7 @@ Errors carry a fixed reason and never echo document content.
 import hashlib
 import json
 import os
+import re
 import stat
 from pathlib import Path
 from typing import Annotated, Literal
@@ -44,10 +45,30 @@ Version = Annotated[int, Field(ge=1, le=10000)]
 Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
 
+class Describes(StrictModel):
+    """What an element is for, in words a person or a planner can match against.
+
+    It is descriptive only: no composition rule reads it, so it cannot change a campaign.
+    It is part of the element's content, so a pinned element's description cannot change
+    without the pin changing.
+    """
+
+    summary: Annotated[str, Field(min_length=1, max_length=300)]
+    tags: tuple[Slug, ...] = ()
+
+    @field_validator("tags")
+    @classmethod
+    def bounded_tags(cls, value):
+        if len(value) > 8 or len(set(value)) != len(value):
+            raise ValueError("profile-element-invalid")
+        return value
+
+
 class StrategyPack(StrictModel):
     kind: Literal["strategy_pack"]
     id: Slug
     version: Version
+    describes: Describes | None = None
     strategies: tuple[Text, ...]
 
     @field_validator("strategies")
@@ -62,6 +83,7 @@ class IdentityElement(StrictModel):
     kind: Literal["identity_profile"]
     id: Slug
     version: Version
+    describes: Describes | None = None
     identity: IdentityProfile
 
 
@@ -114,8 +136,15 @@ def _read_element_bytes(path):
 
 
 def element_digest(element):
-    """SHA-256 of the canonical JSON of an element, whichever syntax carried it."""
-    return hashlib.sha256(json_bytes(element.model_dump(mode="json"))).hexdigest()
+    """SHA-256 of the canonical JSON of an element, whichever syntax carried it.
+
+    An absent description is left out, so elements written before descriptions existed
+    keep the digest their profiles pin.
+    """
+    body = element.model_dump(mode="json")
+    if body.get("describes") is None:
+        body.pop("describes", None)
+    return hashlib.sha256(json_bytes(body)).hexdigest()
 
 
 def load_element(elements_dir, ref):
@@ -147,6 +176,65 @@ def load_element(elements_dir, ref):
     if ref.sha256 is not None and ref.sha256 != digest:
         raise _fail("profile-element-digest-mismatch")
     return element, digest
+
+
+_ELEMENT_FILE = re.compile(
+    r"^(?P<id>[a-z0-9][a-z0-9-]{0,63})\.v(?P<version>[1-9][0-9]{0,3}|10000)$"
+)
+MAX_CATALOG = 512
+
+
+def catalog(elements_dir):
+    """List every element in a directory, validated and digested, without composing anything.
+
+    This is the read-only view a person or a planner chooses from. Each entry names the
+    kind, id, version, SHA-256 and the element's description (or None). It fails closed:
+    a file that is not a valid element at its own path, a stray file, a directory that is
+    not an element kind or a symlink fails the whole listing with a fixed reason, so the
+    list never silently omits something.
+    """
+    root = Path(elements_dir)
+    entries = []
+    try:
+        with os.scandir(root) as top:
+            folders = sorted(top, key=lambda entry: entry.name)
+        for folder in folders:
+            if folder.name not in ELEMENT_KINDS or not folder.is_dir(follow_symlinks=False):
+                raise _fail("profile-catalog-invalid")
+            with os.scandir(folder.path) as inner:
+                files = sorted(inner, key=lambda entry: entry.name)
+            for file in files:
+                stem, suffix = os.path.splitext(file.name)
+                found = _ELEMENT_FILE.match(stem)
+                if (
+                    found is None
+                    or suffix not in _SUFFIXES
+                    or not file.is_file(follow_symlinks=False)
+                ):
+                    raise _fail("profile-catalog-invalid")
+                reference = ElementRef(
+                    kind=folder.name, id=found["id"], version=int(found["version"])
+                )
+                element, digest = load_element(root, reference)
+                entries.append(
+                    {
+                        "kind": element.kind,
+                        "id": element.id,
+                        "version": element.version,
+                        "sha256": digest,
+                        "describes": (
+                            element.describes.model_dump(mode="json") if element.describes else None
+                        ),
+                    }
+                )
+                if len(entries) > MAX_CATALOG:
+                    raise _fail("profile-catalog-invalid")
+    except ProfileError:
+        raise
+    except Exception:
+        raise _fail("profile-catalog-invalid") from None
+    entries.sort(key=lambda item: (item["kind"], item["id"], item["version"]))
+    return entries
 
 
 def load_profile(path):
@@ -225,6 +313,7 @@ def compose(raw_config, resolved):
 
 __all__ = [
     "ELEMENT_KINDS",
+    "Describes",
     "PROFILE_SCHEMA",
     "AssessmentProfile",
     "ElementRef",
@@ -232,6 +321,7 @@ __all__ = [
     "ProfileError",
     "ResolvedProfile",
     "StrategyPack",
+    "catalog",
     "compose",
     "element_digest",
     "load_element",
