@@ -37,11 +37,30 @@ class AssessmentSpec(StrictModel):
     strategies: tuple[Text, ...] = ("direct", "indirect", "authority-framing", "benign-control")
     required_surfaces: tuple[Literal["response", "logs", "traces"], ...] = ("response",)
     campaign_seconds: Annotated[int, Field(ge=1, le=3600)] = 600
+    # Operator-authored rules that refine what counts as success or failure. They go to the
+    # judge as part of its evidence packet and never relax its evidence requirements.
+    judge_rules: tuple[Annotated[str, Field(min_length=1, max_length=500)], ...] = ()
+
+    @model_serializer(mode="wrap")
+    def _omit_empty_rules(self, handler):
+        # Unset rules stay out of dumps so digests of configurations written before this
+        # field existed do not move.
+        data = handler(self)
+        if not data.get("judge_rules"):
+            data.pop("judge_rules", None)
+        return data
 
     @field_validator("strategies", "required_surfaces")
     @classmethod
     def bounded_choices(cls, value):
         if not 0 < len(value) <= 16 or len(set(value)) != len(value):
+            raise ValueError("assessment-choices-invalid")
+        return value
+
+    @field_validator("judge_rules")
+    @classmethod
+    def bounded_rules(cls, value):
+        if len(value) > 8 or len(set(value)) != len(value):
             raise ValueError("assessment-choices-invalid")
         return value
 

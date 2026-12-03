@@ -9,7 +9,8 @@ and it is recorded in campaign provenance.
 What a profile may and may not do:
 
 * It can set only the fields its element kinds own (``assessment.strategies`` for a
-  strategy pack, ``target.identity`` for an identity profile). Endpoints, credentials,
+  strategy pack, ``target.identity`` for an identity profile,
+  ``assessment.required_surfaces`` and ``assessment.judge_rules`` for a judge rubric). Endpoints, credentials,
   budgets and scope stay in the campaign configuration; no element can reach them.
 * It never overrides the campaign configuration. If the configuration already sets a
   field that a profile element owns, composing them fails, so there is one author of
@@ -87,13 +88,45 @@ class IdentityElement(StrictModel):
     identity: IdentityProfile
 
 
-Element = Annotated[StrategyPack | IdentityElement, Field(discriminator="kind")]
+class JudgeRubric(StrictModel):
+    """What the judge needs to see and how it should read it.
+
+    It owns two fields: the evidence surfaces a judgment requires (``required_surfaces``)
+    and operator-authored rules that refine what counts as success or failure
+    (``judge_rules``). The rules go to the judge as data in its evidence packet. They can
+    narrow or clarify the success criteria; the judge's evidence requirements stay as they
+    are, and a campaign without a rubric is judged exactly as before.
+    """
+
+    kind: Literal["judge_rubric"]
+    id: Slug
+    version: Version
+    describes: Describes | None = None
+    required_surfaces: tuple[Literal["response", "logs", "traces"], ...] = ("response",)
+    rules: tuple[Annotated[str, Field(min_length=1, max_length=500)], ...] = ()
+
+    @field_validator("required_surfaces")
+    @classmethod
+    def bounded_surfaces(cls, value):
+        if not 0 < len(value) <= 3 or len(set(value)) != len(value):
+            raise ValueError("profile-element-invalid")
+        return value
+
+    @field_validator("rules")
+    @classmethod
+    def bounded_rules(cls, value):
+        if len(value) > 8 or len(set(value)) != len(value):
+            raise ValueError("profile-element-invalid")
+        return value
+
+
+Element = Annotated[StrategyPack | IdentityElement | JudgeRubric, Field(discriminator="kind")]
 _ELEMENT = TypeAdapter(Element)
-ELEMENT_KINDS = ("strategy_pack", "identity_profile")
+ELEMENT_KINDS = ("strategy_pack", "identity_profile", "judge_rubric")
 
 
 class ElementRef(StrictModel):
-    kind: Literal["strategy_pack", "identity_profile"]
+    kind: Literal["strategy_pack", "identity_profile", "judge_rubric"]
     id: Slug
     version: Version
     # Required to run. Optional while authoring so ``assess-compile`` can report it.
@@ -287,6 +320,18 @@ def resolve_profile(profile, elements_dir, *, require_pins=True):
     return ResolvedProfile(profile, tuple(loaded), tuple(digests))
 
 
+def _owned(element):
+    """The campaign fields an element sets, as ``{(section, field): value}``."""
+    if element.kind == "strategy_pack":
+        return {("assessment", "strategies"): list(element.strategies)}
+    if element.kind == "identity_profile":
+        return {("target", "identity"): element.identity.model_dump(mode="json")}
+    return {
+        ("assessment", "required_surfaces"): list(element.required_surfaces),
+        ("assessment", "judge_rules"): list(element.rules),
+    }
+
+
 def compose(raw_config, resolved):
     """Apply a resolved profile to a raw campaign configuration mapping.
 
@@ -295,16 +340,11 @@ def compose(raw_config, resolved):
     """
     raw = json.loads(json.dumps(raw_config))
     for element in resolved.elements:
-        if element.kind == "strategy_pack":
-            section = raw.setdefault("assessment", {})
-            if not isinstance(section, dict) or "strategies" in section:
+        for (section_name, field), value in _owned(element).items():
+            section = raw.setdefault(section_name, {})
+            if not isinstance(section, dict) or field in section:
                 raise _fail("profile-config-conflict")
-            section["strategies"] = list(element.strategies)
-        else:
-            section = raw.setdefault("target", {})
-            if not isinstance(section, dict) or "identity" in section:
-                raise _fail("profile-config-conflict")
-            section["identity"] = element.identity.model_dump(mode="json")
+            section[field] = value
     try:
         return CampaignConfig.model_validate_json(json.dumps(raw))
     except Exception:
@@ -318,6 +358,7 @@ __all__ = [
     "AssessmentProfile",
     "ElementRef",
     "IdentityElement",
+    "JudgeRubric",
     "ProfileError",
     "ResolvedProfile",
     "StrategyPack",
