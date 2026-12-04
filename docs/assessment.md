@@ -222,7 +222,8 @@ What it can and cannot do:
   setting. Checking how a target or a defender reacts to machine-speed traffic needs a
   different runner and is not provided here. A design for one, with its authorization and
   stop rules, is in [ADR-0001](adr/0001-load-runner-for-aggressive-tempo.md). Only its sending engine
-  exists, and nothing can start it: there is no command and no authorization check yet.
+  and an offline authorization verifier exist. Nothing joins them and nothing can start a run:
+  there is no command yet.
 - **The time limit still wins.** Waiting is measured from the start of the previous target
   request, and a wait that would end at or after `campaign_seconds` is not started: that
   probe is kept as an incomplete record (`target-observation-failed`) instead of being sent
