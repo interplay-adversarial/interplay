@@ -220,10 +220,10 @@ What it can and cannot do:
   a time, so a campaign's rate is already bounded by the models' latency. Tempo adds a floor
   under that. It cannot add concurrency, bursts or a higher rate, and there is no "aggressive"
   setting. Checking how a target or a defender reacts to machine-speed traffic needs a
-  different runner and is not provided here. A design for one, with its authorization and
+  different runner and is not provided here. A design for one, with its ceilings and
   stop rules, is in [ADR-0001](adr/0001-load-runner-for-aggressive-tempo.md). Only its sending engine
-  and an offline authorization verifier exist. Nothing joins them and nothing can start a run:
-  there is no command yet.
+  exists. Nothing can start a run: there is no command yet. The design has no signing key or
+  authorization record.
 - **The time limit still wins.** Waiting is measured from the start of the previous target
   request, and a wait that would end at or after `campaign_seconds` is not started: that
   probe is kept as an incomplete record (`target-observation-failed`) instead of being sent

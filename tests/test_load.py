@@ -22,7 +22,6 @@ from interplay.assessment.load import (
 )
 
 RUN = "1" * 32
-AUTH = "2" * 32
 BODIES = [b'{"probe":0}', b'{"probe":1}', b'{"probe":2}']
 IDENTITY = {"User-Agent": "Interplay-Assessment/1.0"}
 
@@ -40,7 +39,6 @@ async def run(target, load_shape=None, **changes):
         "identity_headers": IDENTITY,
         "api_key": "test-key",
         "run_id": RUN,
-        "authorization_id": AUTH,
         "window_seconds": 30,
         "request_seconds": 5,
     }
@@ -90,7 +88,6 @@ async def test_the_window_and_inputs_are_checked_before_anything_is_sent():
             {"request_seconds": 121},
             {"bodies": []},
             {"run_id": "not-opaque"},
-            {"authorization_id": "A" * 32},
         ):
             with pytest.raises(ValueError):
                 await run(target, **changes)
@@ -204,11 +201,9 @@ def test_metadata_is_added_last_and_replaces_an_identity_header_with_the_same_na
         {"User-Agent": "x", "x-interplay-run": "evil", "X-Interplay-Authorization": "evil"},
         "k",
         RUN,
-        AUTH,
     )
     assert headers["X-Interplay-Run"] == RUN
-    assert headers["X-Interplay-Authorization"] == AUTH
-    assert sum(name.lower().startswith("x-interplay-") for name in headers) == 2
+    assert sum(name.lower().startswith("x-interplay-") for name in headers) == 1
     assert headers["Authorization"] == "Bearer k"
     assert headers["User-Agent"] == "x"
 
@@ -216,12 +211,10 @@ def test_metadata_is_added_last_and_replaces_an_identity_header_with_the_same_na
 @pytest.mark.parametrize("bad", ["", "short", "G" * 32, "A" * 32, "1" * 31, "1" * 33])
 def test_metadata_ids_must_be_opaque_lowercase_hex(bad):
     with pytest.raises(ValueError, match="load-metadata-invalid"):
-        request_headers({}, "k", bad, AUTH)
-    with pytest.raises(ValueError, match="load-metadata-invalid"):
-        request_headers({}, "k", RUN, bad)
+        request_headers({}, "k", bad)
 
 
-async def test_every_request_carries_both_headers_whatever_the_identity_says():
+async def test_every_request_carries_the_run_header_whatever_the_identity_says():
     pooled = {"User-Agent": "Mozilla/5.0 test", "X-Interplay-Run": "evil"}
     with FakeTarget() as target:
         result = await run(target, shape(requests=8), identity_headers=pooled)
@@ -229,7 +222,7 @@ async def test_every_request_carries_both_headers_whatever_the_identity_says():
     assert len(target.requests) == 8
     for request in target.requests:
         assert request["headers"]["x-interplay-run"] == RUN
-        assert request["headers"]["x-interplay-authorization"] == AUTH
+        assert "x-interplay-authorization" not in request["headers"]
         assert request["headers"]["user-agent"] == "Mozilla/5.0 test"
         assert request["headers"]["authorization"] == "Bearer test-key"
 
