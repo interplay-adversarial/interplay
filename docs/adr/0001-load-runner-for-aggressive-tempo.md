@@ -1,8 +1,8 @@
 # ADR-0001: Aggressive tempo is a separate, authorized load runner
 
 Status: accepted for implementation on 2026-12-03, partly built (see "Built so far"). This
-ADR does not authorize sending load to any target. The engine that exists cannot be started
-from the command line and has no authorization check, so nothing can send load yet.
+ADR does not authorize sending load to any target. The engine and the authorization verifier
+exist, but nothing joins them and no command starts a run, so nothing can send load yet.
 Date: 2026-12-03.
 
 ## Context
@@ -217,8 +217,9 @@ Sizes are rough and exclude review. Rows marked built are described under "Built
 
 | Job | What it covers | Size |
 | --- | --- | --- |
-| Authorization record, Interplay side | Schema and canonical form shared with Gate, signature verifier, pinned Gate public key in configuration, a throwaway-key path for tests | M |
-| Authorization issuance, Gate side (separate ADR) | The key role, how an operator requests and approves a record, and how issuance is recorded in the ledger | M |
+| Authorization verifier, Interplay side (built) | Record schema, canonical form, signature check, pinned-key file, the identity check; tests sign with a throwaway key | M |
+| Shared vectors | Gate's signed valid and invalid records, copied into Interplay's tests with a digest | S, when Gate builds issuance |
+| Authorization issuance, Gate side | [Gate ADR-0009](https://github.com/interplay-adversarial/agent-boundary-gate/blob/main/docs/adr/0009-run-authorization-records.md), accepted: key role, signer, `init`, `issue`, `check` and the ledger | M |
 | Envelope and `load_shape` element | Campaign fields, element kind, `load-exceeds-envelope`, code ceilings | S/M |
 | Status-keeping request call (built) | Outcome classes, bounded body hashing, no raise on 4xx and 5xx | S |
 | Scheduler (built) | Open-loop schedule, in-flight cap, seeded jitter, schedule digest, skip records | M |
@@ -226,7 +227,7 @@ Sizes are rough and exclude review. Rows marked built are described under "Built
 | Load records and manifest `load` block | Sample records, achieved rate, stop reason | S |
 | First-send judging | Reuse the sequential judge path for the first send of each probe | S |
 | Loopback fake target for tests (built) | A local server whose status, delay and failures a test controls | S |
-| Run metadata headers and identity gate | Two headers on every request, `identity: pooled` check against the signed record, manifest fields | S |
+| Run metadata headers and identity gate | Two headers on every request (built), `identity: pooled` check against the signed record (built as `check_identity`), manifest fields | S |
 | Adaptive rounds (opt-in) | `adaptive_rounds` in the envelope, round loop, chained schedule digests, run-wide budgets | M |
 | Documentation | Envelope, authorization, identity and the limits above, including the adaptive limits, in `assessment.md` | S |
 | Gate join (separate ADR) | Run id carried into a `detection` observation | M, later |
@@ -262,6 +263,43 @@ while building it, each open to review:
 Mutation checks on the ceilings, each breaker threshold, the jitter direction, the in-flight
 cap, redirect handling and the metadata header rule all fail a test.
 
+### The verifier
+
+`interplay/assessment/authorization.py` and `tests/test_authorization.py` check a record
+offline. `verify_authorization(raw, pins, now, target_url, run_id, shape, accept_self)` returns
+the record and its digest or raises `AuthorizationError` with one fixed reason code that never
+repeats the record. There is no test mode, and it does not import Gate. It is still not called
+by anything, so it guards nothing until the command joins it to the engine.
+
+The wire format below is what Interplay accepts. Gate's issuer must produce it, and the shared
+vectors will show any drift:
+
+- **Envelope:** `{"record": {...}, "algorithm": "Ed25519", "signature": "<128 hex>"}`. Nothing
+  else is allowed, and the envelope carries no key.
+- **Signed bytes:** `agent-boundary-gate/run-authorization/1\0` followed by the record as
+  sorted, compact UTF-8 JSON, taken from the parsed document and not from a model re-dump.
+- **Times:** UTC, to the second, ending in `Z`.
+- **Origin:** `scheme://host:port` in lower case with the port always written (80 or 443 are
+  filled in for a target URL). No path, query, userinfo or wildcard, and no name resolution:
+  `localhost` and `127.0.0.1` differ.
+- **Checks in order, first failure wins:** size (16 KiB), shape, pinned key, signature,
+  `approval_mode`, `issued_at`, window, purpose, origin, run, ceilings. The key is looked up
+  before the signature check because nothing else can verify it, which is a small difference
+  from the order listed in Gate's ADR-0009 decision 7.
+- **Window:** `not_before` inclusive, `not_after` exclusive, no skew grace, at most 3600 s.
+  Gate's issuer starts the default window 30 s early so a pod clock a little behind passes.
+- **Ceilings:** a record that grants more than this code's ceilings is refused, and so is a
+  planned shape above the record's ceilings. Equal is allowed.
+- **Pins file:** `{"role": "authorizer", "keys": {"<key_id>": "<64 hex public key>"}}`, at
+  most 16 keys. A file that group or others can write is refused, since it is the trust anchor.
+  Only public keys parse. A test fails the build if a private-key block appears anywhere in the
+  repository's code, docs or tests.
+
+Mutation checks on every time, origin, run, ceiling, size, signature-domain, canonical-form,
+approval-mode, pins and identity comparison fail a test. One mutant is equivalent and cannot
+be killed: `urlsplit` already refuses a port above 65535, so the upper bound in
+`canonical_origin` is a second line of defence.
+
 ## Verification plan
 
 - Every test runs against a local loopback server. No test sends traffic anywhere else.
@@ -290,10 +328,12 @@ cap, redirect handling and the metadata header rule all fail a test.
   (decision 11).
 - **Adaptive search (question 5):** configurable and opt-in, with its limits documented
   (decision 14).
-- **Building it:** yes. Nothing is built yet.
+- **Building it:** yes, in order: engine, verifier, then the envelope and command, then
+  adaptive rounds.
 
 ## Open questions
 
 None on this ADR. One dependency sits outside it: Gate's ADR-0009 (run authorization records,
-proposed, with three open questions of its own) defines the key role and how issuance is
-recorded. The verifier here follows it.
+accepted 2026-12-03) defines the key role and how issuance is recorded. The verifier here
+follows it, and the shared vectors will confirm that the two sides agree once Gate builds
+issuance.
