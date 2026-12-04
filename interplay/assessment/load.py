@@ -636,6 +636,10 @@ def describe_target(url: str) -> dict[str, object]:
         port = parts.port
     except ValueError as error:
         raise ValueError("load-target-invalid") from error
+    if port == 0:
+        # urlsplit accepts :0. It is not a port a run can reach, and recording it as the default
+        # port would make the audit record say something other than what was attempted.
+        raise ValueError("load-target-invalid")
     host = parts.hostname.lower()
     kind: dict[str, object]
     try:
@@ -656,7 +660,7 @@ def describe_target(url: str) -> dict[str, object]:
         "mode": "fixed",
         "scheme": parts.scheme,
         "host": host,
-        "port": port or (443 if parts.scheme == "https" else 80),
+        "port": port if port is not None else (443 if parts.scheme == "https" else 80),
         **kind,
         "path": parts.path or "/",
         "withheld": [

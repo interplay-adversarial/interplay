@@ -683,8 +683,25 @@ def test_the_target_is_described_without_resolving_it_or_keeping_secrets(url, ex
     assert "SECRET" not in str(got) and "pw" not in str(got.values())
 
 
+def test_an_explicit_port_is_recorded_as_given_and_only_a_missing_one_gets_the_default():
+    assert load.describe_target("http://h:1/")["port"] == 1
+    assert load.describe_target("https://h:80/")["port"] == 80
+    assert load.describe_target("http://h/")["port"] == 80
+    assert load.describe_target("https://h/")["port"] == 443
+
+
 @pytest.mark.parametrize(
-    "url", ["", "ftp://h/", "http://", "file:///etc/passwd", "http://h:99999/", "//h/"]
+    "url",
+    [
+        "",
+        "ftp://h/",
+        "http://",
+        "file:///etc/passwd",
+        "http://h:99999/",
+        "http://h:0/",
+        "http://192.0.2.1:0/x",
+        "//h/",
+    ],
 )
 def test_a_target_that_is_not_http_is_refused(url):
     with pytest.raises(ValueError, match="load-target-invalid"):
