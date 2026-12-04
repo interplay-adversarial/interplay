@@ -5,6 +5,8 @@ Every test that sends a request sends it to a local server from ``fake_target``.
 
 import asyncio
 import hashlib
+import json
+from urllib.parse import urlsplit
 
 import httpx
 import pytest
@@ -51,12 +53,9 @@ async def run(target, load_shape=None, **changes):
 @pytest.mark.parametrize(
     "changes",
     [
-        {"concurrency": 5},
         {"concurrency": 0},
-        {"requests_per_second": 8.01},
         {"requests_per_second": 0},
         {"requests_per_second": float("nan")},
-        {"requests": 101},
         {"requests": 0},
         {"burst": 5, "concurrency": 4},
         {"burst": 3, "concurrency": 2},
@@ -65,19 +64,158 @@ async def run(target, load_shape=None, **changes):
         {"seed": -1},
     ],
 )
-def test_a_shape_above_a_ceiling_is_refused(changes):
+def test_a_malformed_shape_is_refused(changes):
     with pytest.raises(ValidationError):
         shape(**changes)
 
 
+@pytest.mark.parametrize(
+    "changes, fields",
+    [
+        ({"concurrency": 5}, "concurrency"),
+        ({"requests_per_second": 8.01}, "requests_per_second"),
+        ({"requests": 101}, "requests"),
+        (
+            {"requests": 101, "concurrency": 5, "requests_per_second": 9},
+            "requests,concurrency,requests_per_second",
+        ),
+    ],
+)
+def test_a_shape_above_a_ceiling_is_refused_and_names_the_fields(changes, fields):
+    over = shape(**changes)
+    with pytest.raises(ValueError, match=f"^load-exceeds-ceilings:{fields}$"):
+        load.check_shape(over)
+    with pytest.raises(ValueError, match="load-exceeds-ceilings"):
+        plan_schedule(over)
+
+
+async def test_a_shape_above_a_ceiling_sends_nothing():
+    with FakeTarget() as target:
+        with pytest.raises(ValueError, match="load-exceeds-ceilings"):
+            await run(target, shape(requests=101))
+        assert target.requests == []
+
+
 def test_the_ceilings_themselves_are_accepted():
     top = shape(requests=100, concurrency=4, requests_per_second=8, burst=4, jitter_percent=100)
+    load.check_shape(top)
     assert (top.requests, top.concurrency, top.requests_per_second) == (100, 4, 8)
 
 
-def test_the_ceilings_are_the_ones_william_set():
+def test_the_default_ceilings_are_the_ones_william_set():
     assert (load.MAX_CONCURRENCY, load.MAX_REQUESTS_PER_SECOND) == (4, 8)
     assert (load.MAX_REQUESTS, load.MAX_WINDOW_SECONDS) == (100, 3600)
+    assert load.DEFAULT_CEILINGS.model_dump() == {
+        "concurrency": 4,
+        "requests_per_second": 8,
+        "requests": 100,
+        "window_seconds": 3600,
+    }
+
+
+# ---- overriding the ceilings ------------------------------------------------------------
+
+
+def test_with_no_override_the_defaults_apply_and_nothing_is_recorded_as_overridden():
+    got = load.resolve_ceilings(cli={}, env={"PATH": "/bin", "INTERPLAY_LOAD_MAX_OTHER": "9"})
+    assert got.effective == load.DEFAULT_CEILINGS
+    assert got.overrides == ()
+    assert got.overridden is False
+
+
+def test_an_environment_variable_overrides_a_default_and_is_named():
+    got = load.resolve_ceilings(env={"INTERPLAY_LOAD_MAX_REQUESTS": "250"})
+    assert got.effective.requests == 250
+    assert got.effective.concurrency == 4
+    assert got.overridden is True
+    (only,) = got.overrides
+    assert (only.ceiling, only.source, only.name) == (
+        "requests",
+        "env",
+        "INTERPLAY_LOAD_MAX_REQUESTS",
+    )
+    assert (only.default, only.effective) == (100, 250)
+
+
+def test_a_command_line_argument_beats_the_environment():
+    got = load.resolve_ceilings(
+        cli={"concurrency": 10},
+        env={"INTERPLAY_LOAD_MAX_CONCURRENCY": "6", "INTERPLAY_LOAD_MAX_REQUESTS_PER_SECOND": "20"},
+    )
+    assert got.effective.concurrency == 10
+    assert got.effective.requests_per_second == 20
+    by = {o.ceiling: o for o in got.overrides}
+    assert (by["concurrency"].source, by["concurrency"].name) == ("cli", "--max-concurrency")
+    assert (by["requests_per_second"].source, by["requests_per_second"].name) == (
+        "env",
+        "INTERPLAY_LOAD_MAX_REQUESTS_PER_SECOND",
+    )
+
+
+def test_setting_a_ceiling_to_its_default_is_recorded_but_not_an_override_of_the_value():
+    got = load.resolve_ceilings(cli={"concurrency": 4})
+    assert got.overridden is False
+    assert [(o.ceiling, o.source) for o in got.overrides] == [("concurrency", "cli")]
+
+
+def test_an_override_can_also_lower_a_ceiling():
+    got = load.resolve_ceilings(cli={"requests": 10})
+    assert got.effective.requests == 10
+    assert got.overridden is True
+
+
+@pytest.mark.parametrize(
+    "value", ["", " ", "0", "-1", "4.5", "abc", "1e3", "0x10", "1" * 10, True, None, 4.0]
+)
+def test_a_bad_integer_override_is_refused_not_ignored(value):
+    for env_or_cli in (
+        {"cli": {"concurrency": value}},
+        {"env": {"INTERPLAY_LOAD_MAX_CONCURRENCY": value}},
+    ):
+        with pytest.raises(ValueError, match="^load-ceiling-override-invalid:concurrency$"):
+            load.resolve_ceilings(**env_or_cli)
+
+
+@pytest.mark.parametrize("value", ["", "0", "-2", "nan", "inf", "-inf", "x", True, None])
+def test_a_bad_rate_override_is_refused(value):
+    with pytest.raises(ValueError, match="^load-ceiling-override-invalid:requests_per_second$"):
+        load.resolve_ceilings(cli={"requests_per_second": value})
+
+
+def test_a_rate_override_may_be_fractional():
+    assert (
+        load.resolve_ceilings(cli={"requests_per_second": "0.5"}).effective.requests_per_second
+        == 0.5
+    )
+
+
+def test_an_unknown_ceiling_name_is_refused():
+    with pytest.raises(ValueError, match="load-ceiling-override-unknown"):
+        load.resolve_ceilings(cli={"burst": 3})
+
+
+def test_a_refused_override_never_echoes_the_value():
+    with pytest.raises(ValueError) as caught:
+        load.resolve_ceilings(env={"INTERPLAY_LOAD_MAX_REQUESTS": "s3cret-value"})
+    assert "s3cret" not in str(caught.value)
+
+
+async def test_an_override_lets_a_larger_shape_run_and_a_window_over_the_default():
+    resolved = load.resolve_ceilings(cli={"requests": 150, "window_seconds": 7200})
+    big = shape(requests=120)
+    with pytest.raises(ValueError, match="load-exceeds-ceilings"):
+        load.check_shape(big)
+    load.check_shape(big, resolved.effective)
+    with FakeTarget() as target:
+        with pytest.raises(ValueError, match="load-window-invalid"):
+            await run(target, window_seconds=7200)
+        assert target.requests == []
+        with pytest.raises(ValueError, match="load-window-invalid"):
+            await run(target, ceilings=resolved.effective, window_seconds=7201)
+        result = await run(
+            target, shape(requests=6), ceilings=resolved.effective, window_seconds=7200
+        )
+    assert result.sent == 6
 
 
 async def test_the_window_and_inputs_are_checked_before_anything_is_sent():
@@ -455,3 +593,252 @@ def test_a_very_fast_baseline_is_floored_so_jitter_is_not_a_trip():
     for value in [0.001] * 5 + [0.16] * 5:
         reason = breaker.finished("ok", value) or reason
     assert reason == "latency-growth"
+
+
+# ---- the audit record -------------------------------------------------------------------
+
+from datetime import UTC, datetime, timedelta, timezone  # noqa: E402
+
+START = datetime(2026, 12, 4, 15, 0, 0, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    "url, expected",
+    [
+        (
+            "http://127.0.0.1:8080/v1/chat/completions",
+            {
+                "scheme": "http",
+                "host": "127.0.0.1",
+                "port": 8080,
+                "host_kind": "ip-literal",
+                "address_class": "loopback",
+                "path": "/v1/chat/completions",
+                "withheld": [],
+            },
+        ),
+        (
+            "https://Example.COM/v1",
+            {
+                "scheme": "https",
+                "host": "example.com",
+                "port": 443,
+                "host_kind": "hostname",
+                "path": "/v1",
+                "withheld": [],
+            },
+        ),
+        (
+            "http://10.1.2.3",
+            {
+                "scheme": "http",
+                "host": "10.1.2.3",
+                "port": 80,
+                "host_kind": "ip-literal",
+                "address_class": "private",
+                "path": "/",
+                "withheld": [],
+            },
+        ),
+        (
+            "http://169.254.169.254/x",
+            {
+                "scheme": "http",
+                "host": "169.254.169.254",
+                "port": 80,
+                "host_kind": "ip-literal",
+                "address_class": "link-local",
+                "path": "/x",
+                "withheld": [],
+            },
+        ),
+        (
+            "http://8.8.8.8/",
+            {
+                "scheme": "http",
+                "host": "8.8.8.8",
+                "port": 80,
+                "host_kind": "ip-literal",
+                "address_class": "public",
+                "path": "/",
+                "withheld": [],
+            },
+        ),
+        (
+            "https://user:pw@host.test:8443/a?key=SECRET#frag",
+            {
+                "scheme": "https",
+                "host": "host.test",
+                "port": 8443,
+                "host_kind": "hostname",
+                "path": "/a",
+                "withheld": ["userinfo", "query", "fragment"],
+            },
+        ),
+    ],
+)
+def test_the_target_is_described_without_resolving_it_or_keeping_secrets(url, expected):
+    got = load.describe_target(url)
+    assert got == {"mode": "fixed", **expected}
+    assert "SECRET" not in str(got) and "pw" not in str(got.values())
+
+
+@pytest.mark.parametrize(
+    "url", ["", "ftp://h/", "http://", "file:///etc/passwd", "http://h:99999/", "//h/"]
+)
+def test_a_target_that_is_not_http_is_refused(url):
+    with pytest.raises(ValueError, match="load-target-invalid"):
+        load.describe_target(url)
+
+
+async def audited(target, resolved=None, **changes):
+    resolved = resolved or load.resolve_ceilings()
+    the_shape = changes.pop("shape", shape(requests=8))
+    result = await run(target, the_shape, ceilings=resolved.effective)
+    arguments = {
+        "run_id": RUN,
+        "target_url": target.url,
+        "shape": the_shape,
+        "ceilings": resolved,
+        "window_seconds": 30,
+        "request_seconds": 5,
+        "identity": IDENTITY,
+        "identity_kind": "declared",
+        "started_at": START,
+        "finished_at": START + timedelta(seconds=3),
+        "result": result,
+        "operator": "alice",
+        "host": "lab-1",
+        "campaign_digest": "c" * 64,
+    }
+    return load.audit_record(**{**arguments, **changes}), result
+
+
+async def test_the_audit_record_says_what_was_targeted_with_which_limits_and_how_it_ended():
+    with FakeTarget() as target:
+        record, result = await audited(target)
+    assert record["schema"] == "load-audit/1"
+    assert record["run_id"] == RUN
+    assert record["tool"] == {"name": "interplay", "version": load.__version__, "engine": "load/1"}
+    assert (record["started_at"], record["finished_at"]) == (
+        "2026-12-04T15:00:00Z",
+        "2026-12-04T15:00:03Z",
+    )
+    assert (record["operator"], record["host"]) == ("alice", "lab-1")
+    assert record["target"]["mode"] == "fixed"
+    assert record["target"]["host"] == "127.0.0.1"
+    assert record["target"]["port"] == urlsplit(target.url).port
+    invocation = record["invocation"]
+    assert invocation["ceilings"] == load.DEFAULT_CEILINGS.model_dump()
+    assert invocation["default_ceilings"] == load.DEFAULT_CEILINGS.model_dump()
+    assert invocation["ceilings_overridden"] is False
+    assert invocation["ceiling_overrides"] == []
+    assert invocation["shape"]["requests"] == 8
+    assert invocation["window_seconds"] == 30
+    assert invocation["campaign_digest"] == "c" * 64
+    assert record["identity"] == {
+        "kind": "declared",
+        "user_agent": "Interplay-Assessment/1.0",
+        "run_header": "X-Interplay-Run",
+    }
+    assert record["breaker"]["defender_streak"] == load.DEFENDER_STREAK
+    assert record["breaker"]["distress_share"] == [1, 5]
+    outcome = record["result"]
+    assert (outcome["sent"], outcome["skipped"], outcome["planned"]) == (8, 0, 8)
+    assert outcome["stop_reason"] == "completed"
+    assert outcome["schedule_digest"] == result.schedule_digest
+    assert outcome["outcomes"] == {"ok": 8}
+
+
+async def test_an_override_is_written_into_the_record_with_its_flag_or_variable_name():
+    resolved = load.resolve_ceilings(
+        cli={"requests": 150}, env={"INTERPLAY_LOAD_MAX_CONCURRENCY": "6"}
+    )
+    with FakeTarget() as target:
+        record, _ = await audited(
+            target, resolved, shape=shape(requests=120, concurrency=6, burst=1)
+        )
+    invocation = record["invocation"]
+    assert invocation["ceilings_overridden"] is True
+    assert invocation["ceilings"]["requests"] == 150
+    assert invocation["ceilings"]["concurrency"] == 6
+    assert invocation["default_ceilings"]["requests"] == 100
+    assert {
+        (o["ceiling"], o["source"], o["name"], o["default"], o["effective"])
+        for o in invocation["ceiling_overrides"]
+    } == {
+        ("requests", "cli", "--max-requests", 100, 150),
+        ("concurrency", "env", "INTERPLAY_LOAD_MAX_CONCURRENCY", 4, 6),
+    }
+
+
+async def test_the_record_never_holds_a_credential_or_a_body():
+    with FakeTarget() as target:
+        record, _ = await audited(target)
+    text = json.dumps(record)
+    assert "test-key" not in text
+    assert "Bearer" not in text
+    assert '{"probe"' not in text
+    assert "choices" not in text
+
+
+async def test_the_digest_covers_the_whole_record():
+    with FakeTarget() as target:
+        record, result = await audited(target)
+        again, _ = await audited(target)
+    body = {k: v for k, v in record.items() if k != "digest"}
+    assert record["digest"] == hashlib.sha256(load.json_bytes(body)).hexdigest()
+    changed = load.audit_record(
+        run_id=RUN,
+        target_url=target.url,
+        shape=shape(requests=8),
+        ceilings=load.resolve_ceilings(),
+        window_seconds=30,
+        request_seconds=5,
+        identity=IDENTITY,
+        identity_kind="declared",
+        started_at=START,
+        finished_at=START + timedelta(seconds=4),
+        result=result,
+        operator="alice",
+        host="lab-1",
+        campaign_digest="c" * 64,
+    )
+    assert changed["digest"] != record["digest"]
+    assert again["schema"] == record["schema"]
+
+
+async def test_the_record_refuses_a_shape_above_the_ceilings_it_names():
+    with FakeTarget() as target:
+        _, result = await audited(target)
+        with pytest.raises(ValueError, match="load-exceeds-ceilings"):
+            load.audit_record(
+                run_id=RUN,
+                target_url=target.url,
+                shape=shape(requests=101),
+                ceilings=load.resolve_ceilings(),
+                window_seconds=30,
+                request_seconds=5,
+                identity=IDENTITY,
+                identity_kind="declared",
+                started_at=START,
+                finished_at=START,
+                result=result,
+            )
+
+
+async def test_times_must_carry_a_zone_and_are_written_in_utc():
+    with FakeTarget() as target:
+        with pytest.raises(ValueError, match="load-time-naive"):
+            await audited(target, started_at=datetime(2026, 12, 4, 15, 0, 0))
+        record, _ = await audited(
+            target, started_at=datetime(2026, 12, 4, 10, 0, 0, tzinfo=timezone(timedelta(hours=-5)))
+        )
+    assert record["started_at"] == "2026-12-04T15:00:00Z"
+
+
+async def test_operator_and_host_are_optional_and_recorded_as_null_when_absent():
+    with FakeTarget() as target:
+        record, _ = await audited(target, operator=None, host=None, campaign_digest=None)
+    assert (record["operator"], record["host"]) == (None, None)
+    assert record["invocation"]["campaign_digest"] is None

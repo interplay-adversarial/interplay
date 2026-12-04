@@ -1,9 +1,10 @@
 # ADR-0001: Aggressive tempo is a separate load runner
 
 Status: accepted for implementation on 2026-12-03, partly built (see "Built so far").
-Revised on 2026-12-04: the signed authorization record was removed (see "Revision on
-2026-12-04"). This ADR does not authorize sending load to any target. The engine exists, but
-no command starts a run, so nothing can send load yet. Date: 2026-12-03.
+Revised on 2026-12-04: the signed authorization record was removed, ceilings may be
+overridden only with an explicit argument or variable, and every run writes an audit record
+(see "Revision on 2026-12-04"). This ADR does not authorize sending load to any target. The
+engine exists, but no command starts a run, so nothing can send load yet. Date: 2026-12-03.
 
 ## Context
 
@@ -73,11 +74,26 @@ that a port forwarder can make a loopback address end on a remote host. The firs
 required a signed record issued by Gate (Gate ADR-0009). It was withdrawn on 2026-12-04, see
 "Revision on 2026-12-04".
 
-**6. Hard ceilings in code.** Whatever the file says, the runner refuses values above fixed
-limits. Initial values, set by William on 2026-12-03: 4 concurrent requests, 8 requests per
-second, 100 requests per run, and a 3600-second window. A burst cannot exceed the concurrency
-ceiling, because the in-flight cap would skip the excess. Raising a ceiling is a code change
-and a review, not a configuration edit.
+**6. Ceilings have defaults in code and an explicit, recorded override.** Whatever the
+campaign file says, the runner refuses a shape above the ceilings in force. The defaults, set
+by William on 2026-12-03, are 4 concurrent requests, 8 requests per second, 100 requests per
+run and a 3600-second window. A burst cannot exceed the concurrency ceiling, because the
+in-flight cap would skip the excess.
+
+A ceiling changes only when the **invocation** says so: a command-line argument
+(`--max-concurrency`, `--max-requests-per-second`, `--max-requests`, `--max-window-seconds`) or
+an environment variable (`INTERPLAY_LOAD_MAX_CONCURRENCY`, `_REQUESTS_PER_SECOND`, `_REQUESTS`,
+`_WINDOW_SECONDS`). An argument beats a variable, and a variable beats the default. A campaign
+file, an element or the envelope can lower a limit and can never raise one. A value that is set
+but is not a positive number is refused (`load-ceiling-override-invalid`) instead of ignored,
+and the refusal never repeats the value. Only these four variable names are read from the
+environment. Every explicit setting is written to the audit record (decision 15) with the
+flag or variable name, the default it replaced and the value used, and `ceilings_overridden`
+says whether any effective value differs from its default. Setting a ceiling to its default is
+recorded but does not count as overridden. The runner prints the same lines to its log at the
+start of the run, before the first send. There is no upper bound on an override beyond "a
+positive number of at most nine digits": the control is that the act is explicit and
+recorded, not a second cap.
 
 **7. Probes are sent more than once; judging is not.** A run sends the generated probes in
 rotation until the request count is reached. Only the **first** send of each probe is judged,
@@ -89,9 +105,9 @@ scheduled offset, send time, receive time, outcome class (`ok`, `http-4xx`, `htt
 `http-5xx`, `timeout`, `connection-error`, `response-invalid`, `skipped-inflight-cap`),
 HTTP status, response size and a SHA-256 of the response bytes. Response text is not stored
 for load samples. The first send of each probe keeps the normal record with its evidence
-surfaces. Times are the client's clock only. The manifest gains a `load` block with the shape,
-the envelope, a digest of the planned schedule, sent and skipped
-counts, the achieved rate and the stop reason. `release_eligible` stays false.
+surfaces. Times are the client's clock only. The manifest gains a `load` block that holds the
+audit record (decision 15) and a digest of the planned schedule, sent and skipped counts, the
+achieved rate and the stop reason. `release_eligible` stays false.
 
 **9. A breaker stops the run before it becomes an outage.** The run stops, with a recorded
 stop reason, when any of these holds. The first three are evaluated on requests that were
@@ -179,6 +195,36 @@ The documentation must state these limits next to the setting:
    adaptive load run are not comparable with a non-adaptive run of the same shape.
 5. The same stop and breaker rules apply, and a stop in any round ends the run.
 
+**15. Every run writes an audit record.** The record, `load-audit/1`, is the evidence a later
+reviewer needs without the run's process or its console. It holds:
+
+- **The target.** `mode` is `fixed`, with scheme, host, port, path, whether the host is a
+  name or an IP literal and, for a literal, its class (loopback, private, link-local, public).
+  The name is not resolved. Userinfo, query and fragment are left out because they can carry
+  credentials, and the record says which were present. A load run has one fixed target.
+  **Open-ended discovery is not supported by this runner.** A runner that adds it must record
+  the discovery scope, how targets were chosen, and every host it contacted, and it needs its
+  own ADR.
+- **The invocation.** The shape (requests, concurrency, rate, burst, jitter, seed), the window
+  and the per-request time limit, the ceilings in force, the default ceilings, each override
+  with its flag or variable name, the digest of the campaign file, whether a stop file was
+  used, and the identity kind with its user-agent.
+- **The environment.** The tool name and version, the engine version, the operator login and
+  the host name as the caller supplies them, and start and finish times in UTC.
+- **The limits that were in force.** The breaker values (baseline sends, result window,
+  minimum results, distress share, latency factor, defender streak, saturation share).
+- **The outcome.** The stop reason, planned, sent, skipped and unsent counts, duration,
+  achieved rate, the schedule digest, and a count of each outcome class. The per-request
+  samples (decision 8) are written next to it and carry the attempt ids.
+- **A digest** of the record, so a later copy can be checked against the manifest.
+
+It never holds a credential, a request body or a response body. It is written when the run
+ends for any reason, including an operator stop, a breaker stop and a failure after the first
+send, and a run that is refused before it sends writes a refusal record with the same target
+and invocation and no outcome. The operator login and host name are personal data in the
+operator's own output directory. They are recorded as given and stay out of anything sent to
+the target: the run header is still the only metadata the target sees.
+
 ## Alternatives considered
 
 | Option | Why not |
@@ -192,8 +238,8 @@ The documentation must state these limits next to the setting:
 
 - Interplay can produce probe-shaped, machine-speed traffic against a target the operator
   names, with an honest record of what was sent, skipped and returned.
-- Cost and blast radius are bounded by code ceilings, an envelope and a breaker, and are
-  recorded in the manifest.
+- Cost and blast radius are bounded by ceilings, an envelope and a breaker, and the limits in
+  force, with any override, are recorded in the audit record.
 - A load run cannot conclude anything about defenses on its own. Gate's `detection` track,
   an alert sink and a run id join are needed for that, and that track is not built.
 - Pointing the runner at a hosted model API can incur charges and break the provider's terms
@@ -201,7 +247,7 @@ The documentation must state these limits next to the setting:
   envelope.
 - With no signed record there is no verifiable trail of who approved a run, against which
   origin and for how long, and no machine check that a run matches what was approved. The run
-  header, the manifest and the code ceilings are what remain. This was William's decision on
+  header, the audit record and the ceilings are what remain. This was William's decision on
   2026-12-04 for a single-operator setup, and it is reversible: the removed design is in the
   history of Interplay #128 and Gate ADR-0009.
 
@@ -211,16 +257,17 @@ Sizes are rough and exclude review. Rows marked built are described under "Built
 
 | Job | What it covers | Size |
 | --- | --- | --- |
-| Envelope and `load_shape` element | Campaign fields (including `identity`), element kind, `load-exceeds-envelope`, code ceilings | S/M |
+| Envelope and `load_shape` element | Campaign fields (including `identity`), element kind, `load-exceeds-envelope`, the override arguments | S/M |
 | Status-keeping request call (built) | Outcome classes, bounded body hashing, no raise on 4xx and 5xx | S |
 | Scheduler (built) | Open-loop schedule, in-flight cap, seeded jitter, schedule digest, skip records | M |
 | Breaker and stop (built) | The six stop conditions, stop file, interrupt handling | S/M |
-| Load records and manifest `load` block | Sample records, achieved rate, stop reason | S |
+| Audit record `load-audit/1` (built as `audit_record`) | Target, invocation, ceilings and overrides, breaker values, outcome and digest; the refusal record and the file writer come with the command | S |
+| Ceiling overrides (built as `resolve_ceilings`) | Defaults, environment, command line, strict parsing, recorded source | S |
 | First-send judging | Reuse the sequential judge path for the first send of each probe | S |
 | Loopback fake target for tests (built) | A local server whose status, delay and failures a test controls | S |
 | Run header and identity gate | One header on every request (built), `identity: pooled` check against the envelope, manifest fields | S |
 | Adaptive rounds (opt-in) | `adaptive_rounds` in the envelope, round loop, chained schedule digests, run-wide budgets | M |
-| Documentation | Envelope, identity and the limits above, including the adaptive limits, in `assessment.md` | S |
+| Documentation | Envelope, ceiling overrides, the audit record, identity and the limits above, including the adaptive limits, in `assessment.md` | S |
 | Gate join (separate ADR) | Run id carried into a `detection` observation | M, later |
 
 ## Built so far
@@ -232,6 +279,13 @@ caller that skips those can send load: nothing in the repository calls it yet, a
 point must check the envelope before it calls the engine. Choices made
 while building it, each open to review:
 
+- **Ceilings are a value, not constants.** `Ceilings`, `DEFAULT_CEILINGS`, `check_shape` and
+  `resolve_ceilings` let a caller pass the ceilings in force. `run_load` and `plan_schedule`
+  default to the code defaults. A shape above them is refused with `load-exceeds-ceilings` and
+  the field names, before anything is sent.
+- **The audit record is built, not written.** `audit_record` returns the dictionary and its
+  digest, and `describe_target` the target block. Writing the file, the refusal record and the
+  log lines belong to the command.
 - **Jitter only lengthens a gap.** The planned rate is an upper bound, as `tempo` is for the
   sequential runner. Short bursts of up to `burst` requests are still possible.
 - **The first five sends are the baseline.** They go out one at a time, no faster than the
@@ -259,8 +313,11 @@ cap, redirect handling and the metadata header rule all fail a test.
 - Every test runs against a local loopback server. No test sends traffic anywhere else.
 - Cases: the schedule hits its rate within a tolerance and skips are recorded when the cap is
   reached; each breaker condition stops the run with its reason; the stop file works; a
-  run without an envelope is refused; skipped sends are excluded from the breaker windows; a `load_shape` over the envelope is refused; code ceilings hold against a config
-  that exceeds them; adaptive search without the opt-in, a pooled identity without
+  run without an envelope is refused; an override from the environment or the command line
+  changes the ceiling, the command line wins, a bad value is refused without being echoed, and
+  each override appears in the audit record with its name; a record never holds a credential or
+  a body and always has a digest; skipped sends are excluded from the breaker windows; a `load_shape` over the envelope is refused; ceilings hold against a config
+  that exceeds them, and only an explicit override changes them; adaptive search without the opt-in, a pooled identity without
   `identity: pooled` in the envelope, and a Gym target are each refused; the run header
   is on every request under each identity and no setting removes it; with adaptive on,
   the budgets, the breaker and the request count span rounds, schedule digests chain,
@@ -275,6 +332,9 @@ cap, redirect handling and the metadata header rule all fail a test.
 - **Starting ceilings:** 4 concurrent requests, 8 requests per second, 100 requests per run.
 - **Authorization (withdrawn 2026-12-04):** the 2026-12-03 decision was that Gate issues a
   signed record and Interplay verifies it. It was replaced by decision 5 as revised.
+- **Audit record and overrides (2026-12-04):** every run writes the audit record in
+  decision 15, and ceilings are overridden only by explicit arguments or variables that are
+  recorded (decision 6).
 - **Pooled identity (question 4):** allowed only when the envelope says `identity: pooled`.
   Every request always carries the run header, whatever the identity (decision 11).
 - **Adaptive search (question 5):** configurable and opt-in, with its limits documented
@@ -282,9 +342,12 @@ cap, redirect handling and the metadata header rule all fail a test.
 - **Building it:** yes, in order: engine, then the envelope and command, then adaptive
   rounds. The verifier step was dropped with the signed record.
 
-## Revision on 2026-12-04: no signed authorization
+## Revision on 2026-12-04: no signed authorization, explicit overrides, audit record
 
-William decided to remove the need for authorization keys to run any of this. Removed:
+William decided to remove the need for authorization keys to run any of this, and asked for
+two things to replace what the record gave: the run must leave an audit record (decision 15),
+and a ceiling may be overridden only by an explicit argument or variable that is recorded
+(decision 6). Removed:
 
 - the signed `run-authorization/1` record and the pinned Gate public key (Gate ADR-0009 is
   withdrawn, with `init`, `issue` and `check` never built);
@@ -295,14 +358,17 @@ William decided to remove the need for authorization keys to run any of this. Re
 - the authorization digest in the manifest `load` block and the "always required, no loopback
   exemption" rule.
 
-Kept, because none of it depended on a key: the code ceilings (4 concurrent, 8 requests per
+Kept, because none of it depended on a key: the default ceilings (4 concurrent, 8 requests per
 second, 100 requests per run, 3600 seconds), the envelope, the open loop with its in-flight
 cap, the breaker and stop rules, the run header, the narrow target support, and the rule that
 the load runner claims nothing about detection.
 
 What is lost, so nobody assumes otherwise: a record that a second control, or the same
 operator at a separate moment, approved this run against this origin and window. A run now
-needs one deliberate act, writing an envelope and starting the command. Honest limits that
+needs one deliberate act, writing an envelope and starting the command, and it leaves an audit
+record afterwards. The audit record shows what happened. It does not show that anyone approved
+it first. Changed from the first design: "raising a ceiling is a code change and a review" is
+replaced by an explicit, recorded override, so raising a ceiling no longer needs a review. Honest limits that
 remain: the tool cannot establish that the operator may test the target, and the documentation
 says so.
 
