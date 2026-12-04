@@ -223,7 +223,9 @@ What it can and cannot do:
   different runner and is not provided here. A design for one, with its ceilings and
   stop rules, is in [ADR-0001](adr/0001-load-runner-for-aggressive-tempo.md). Only its sending engine
   exists. Nothing can start a run: there is no command yet. The design has no signing key or
-  authorization record.
+  authorization record. A run will write an audit record (target, invocation, ceilings in force
+  and any override, outcome), and a ceiling changes only through an explicit argument or
+  environment variable that is recorded.
 - **The time limit still wins.** Waiting is measured from the start of the previous target
   request, and a wait that would end at or after `campaign_seconds` is not started: that
   probe is kept as an incomplete record (`target-observation-failed`) instead of being sent

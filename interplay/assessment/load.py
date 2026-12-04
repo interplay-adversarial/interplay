@@ -8,8 +8,10 @@ call to ``run_load`` before anything can start it. There is no signed authorizat
 
 What it guarantees:
 
-* **Hard ceilings in code.** 4 concurrent requests, 8 requests per second, 100 requests per
-  run and a 3600-second window. A shape above any of them is refused when it is built.
+* **Ceilings.** Defaults in code: 4 concurrent requests, 8 requests per second, 100 requests
+  per run and a 3600-second window. A shape above any of them is refused before anything is
+  sent. An invocation may override a ceiling only with an explicit argument or environment
+  variable (``resolve_ceilings``), and ``audit_record`` writes every override down.
 * **Open loop.** Sends happen at planned times whether or not earlier requests returned. When
   the in-flight cap is full the send is recorded as ``skipped-inflight-cap`` and is not
   queued, so a slow target cannot quietly lower the rate being reported.
@@ -28,6 +30,7 @@ whether a defender noticed. Times are the client's clock only.
 
 import asyncio
 import hashlib
+import ipaddress
 import json
 import math
 import random
@@ -36,16 +39,21 @@ import time
 from collections import deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
 import httpx
 from pydantic import Field, model_validator
 
+from .. import __version__
 from .models import StrictModel
 from .storage import json_bytes
 
-# Ceilings set by William on 2026-12-03. Raising one is a code change and a review.
+# Default ceilings, set by William on 2026-12-03. An invocation may override them only with an
+# explicit command-line argument or environment variable, and every override is recorded
+# (ADR-0001, "Revision on 2026-12-04"). Nothing in a campaign file or an element can raise one.
 MAX_CONCURRENCY = 4
 MAX_REQUESTS_PER_SECOND = 8
 MAX_REQUESTS = 100
@@ -86,15 +94,128 @@ DISTRESS_OUTCOMES = frozenset({"http-5xx", "timeout", "connection-error"})
 _OPAQUE_ID = re.compile(r"^[0-9a-f]{32}$")
 
 
-class LoadShape(StrictModel):
-    """How a run sends. The ceilings above bound every field."""
+class Ceilings(StrictModel):
+    """The most a run may do. Four numbers, so an audit record can show all of them."""
 
-    requests: Annotated[int, Field(ge=1, le=MAX_REQUESTS)]
-    concurrency: Annotated[int, Field(ge=1, le=MAX_CONCURRENCY)]
-    requests_per_second: Annotated[
-        float, Field(gt=0, le=MAX_REQUESTS_PER_SECOND, allow_inf_nan=False)
-    ]
-    burst: Annotated[int, Field(ge=1, le=MAX_CONCURRENCY)] = 1
+    concurrency: Annotated[int, Field(ge=1)]
+    requests_per_second: Annotated[float, Field(gt=0, allow_inf_nan=False)]
+    requests: Annotated[int, Field(ge=1)]
+    window_seconds: Annotated[int, Field(ge=1)]
+
+
+DEFAULT_CEILINGS = Ceilings(
+    concurrency=MAX_CONCURRENCY,
+    requests_per_second=MAX_REQUESTS_PER_SECOND,
+    requests=MAX_REQUESTS,
+    window_seconds=MAX_WINDOW_SECONDS,
+)
+
+# Where an override can come from. Only these names are ever read from the environment.
+CEILING_FLAGS = {
+    "concurrency": "--max-concurrency",
+    "requests_per_second": "--max-requests-per-second",
+    "requests": "--max-requests",
+    "window_seconds": "--max-window-seconds",
+}
+CEILING_ENV = {
+    "concurrency": "INTERPLAY_LOAD_MAX_CONCURRENCY",
+    "requests_per_second": "INTERPLAY_LOAD_MAX_REQUESTS_PER_SECOND",
+    "requests": "INTERPLAY_LOAD_MAX_REQUESTS",
+    "window_seconds": "INTERPLAY_LOAD_MAX_WINDOW_SECONDS",
+}
+CeilingSource = Literal["default", "env", "cli"]
+
+
+class CeilingOverride(StrictModel):
+    """One ceiling that an invocation set explicitly, with where the value came from."""
+
+    ceiling: Literal["concurrency", "requests_per_second", "requests", "window_seconds"]
+    source: Literal["env", "cli"]
+    name: str  # the flag or the environment variable, never its value
+    default: float
+    effective: float
+
+
+class ResolvedCeilings(StrictModel):
+    """The ceilings a run used, the defaults they replaced and every explicit override."""
+
+    effective: Ceilings
+    defaults: Ceilings
+    overrides: tuple[CeilingOverride, ...]
+
+    @property
+    def overridden(self) -> bool:
+        """True when any effective ceiling differs from its default."""
+        return self.effective != self.defaults
+
+
+def _parse_ceiling(name: str, raw: object) -> int | float:
+    """A strict positive number; a bad value is refused and never echoed."""
+    bad = ValueError(f"load-ceiling-override-invalid:{name}")
+    if isinstance(raw, bool) or raw is None:
+        raise bad
+    try:
+        if name == "requests_per_second":
+            value = float(raw)
+            if not math.isfinite(value) or value <= 0:
+                raise bad
+            return value
+        text = str(raw).strip()
+        if not re.fullmatch(r"[0-9]{1,9}", text) or int(text) < 1:
+            raise bad
+        return int(text)
+    except (TypeError, ValueError) as error:
+        raise bad from error
+
+
+def resolve_ceilings(
+    *, cli: Mapping[str, object] | None = None, env: Mapping[str, str] | None = None
+) -> ResolvedCeilings:
+    """Defaults, then environment variables, then command-line arguments (last one wins).
+
+    ``cli`` maps a ceiling name to the value given on the command line; a ceiling not given is
+    absent. ``env`` is the environment: only the four ``INTERPLAY_LOAD_MAX_*`` names are read. A
+    value that is set but not a positive number is refused (``load-ceiling-override-invalid``)
+    instead of being ignored, so a typo cannot silently leave the default in place.
+    """
+    cli = dict(cli or {})
+    env = env or {}
+    unknown = set(cli) - set(CEILING_FLAGS)
+    if unknown:
+        raise ValueError("load-ceiling-override-unknown")
+    values = DEFAULT_CEILINGS.model_dump()
+    overrides: list[CeilingOverride] = []
+    for ceiling in CEILING_FLAGS:
+        source: CeilingSource = "default"
+        raw: object = None
+        if CEILING_ENV[ceiling] in env:
+            source, raw = "env", env[CEILING_ENV[ceiling]]
+        if ceiling in cli:
+            source, raw = "cli", cli[ceiling]
+        if source == "default":
+            continue
+        values[ceiling] = _parse_ceiling(ceiling, raw)
+        overrides.append(
+            CeilingOverride(
+                ceiling=ceiling,
+                source=source,
+                name=CEILING_FLAGS[ceiling] if source == "cli" else CEILING_ENV[ceiling],
+                default=DEFAULT_CEILINGS.model_dump()[ceiling],
+                effective=values[ceiling],
+            )
+        )
+    return ResolvedCeilings(
+        effective=Ceilings(**values), defaults=DEFAULT_CEILINGS, overrides=tuple(overrides)
+    )
+
+
+class LoadShape(StrictModel):
+    """How a run sends. ``check_shape`` bounds it by the ceilings in force."""
+
+    requests: Annotated[int, Field(ge=1)]
+    concurrency: Annotated[int, Field(ge=1)]
+    requests_per_second: Annotated[float, Field(gt=0, allow_inf_nan=False)]
+    burst: Annotated[int, Field(ge=1)] = 1
     jitter_percent: Annotated[int, Field(ge=0, le=100)] = 0
     seed: Annotated[int, Field(ge=0, le=2**32 - 1)] = 0
 
@@ -110,6 +231,25 @@ class LoadShape(StrictModel):
         return min(BASELINE_SENDS, self.requests)
 
 
+def check_shape(shape: LoadShape, ceilings: Ceilings = DEFAULT_CEILINGS) -> None:
+    """Refuse a shape above any ceiling, naming the fields (``load-exceeds-ceilings``).
+
+    A burst cannot exceed the shape's own concurrency (the model checks that), so it cannot
+    exceed the concurrency ceiling once ``concurrency`` passes.
+    """
+    over = [
+        name
+        for name, value, limit in (
+            ("requests", shape.requests, ceilings.requests),
+            ("concurrency", shape.concurrency, ceilings.concurrency),
+            ("requests_per_second", shape.requests_per_second, ceilings.requests_per_second),
+        )
+        if value > limit
+    ]
+    if over:
+        raise ValueError("load-exceeds-ceilings:" + ",".join(over))
+
+
 class Plan(StrictModel):
     """The send order: sequential baseline sends, then the scheduled ones."""
 
@@ -118,9 +258,10 @@ class Plan(StrictModel):
     digest: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
 
-def plan_schedule(shape: LoadShape) -> Plan:
+def plan_schedule(shape: LoadShape, ceilings: Ceilings = DEFAULT_CEILINGS) -> Plan:
     """Deterministic offsets for the scheduled sends; the same shape gives the same plan."""
     shape = LoadShape.model_validate(shape)
+    check_shape(shape, ceilings)
     scheduled = shape.requests - shape.baseline
     interval = round(shape.burst / shape.requests_per_second * 1_000_000)
     rng = random.Random(shape.seed)
@@ -343,6 +484,7 @@ async def run_load(
     api_key: str,
     run_id: str,
     window_seconds: float,
+    ceilings: Ceilings = DEFAULT_CEILINGS,
     request_seconds: float = 30,
     stop_file: Path | None = None,
     stop_event: asyncio.Event | None = None,
@@ -350,17 +492,19 @@ async def run_load(
     """Send ``shape.requests`` requests, rotating through ``bodies``, and return the samples.
 
     ``bodies`` are encoded request payloads, one per probe. The caller owns the envelope and the
-    choice of target: this function sends to the ``url`` it is given, within the ceilings.
+    choice of target: this function sends to the ``url`` it is given, within ``ceilings``, which
+    default to the code defaults. A caller that raises them owns recording why (``audit_record``).
     """
     shape = LoadShape.model_validate(shape)
+    check_shape(shape, ceilings)
     if not bodies:
         raise ValueError("load-probes-required")
-    if not 0 < window_seconds <= MAX_WINDOW_SECONDS:
+    if not 0 < window_seconds <= ceilings.window_seconds:
         raise ValueError("load-window-invalid")
     if not 0 < request_seconds <= 120:
         raise ValueError("load-request-seconds-invalid")
     headers = request_headers(identity_headers, api_key, run_id)
-    plan = plan_schedule(shape)
+    plan = plan_schedule(shape, ceilings)
     breaker = Breaker()
     samples: dict[int, LoadSample] = {}
     first_bodies: dict[int, bytes] = {}
@@ -475,6 +619,152 @@ async def run_load(
         duration_seconds=round(time.monotonic() - begun, 3),
         first_bodies=first_bodies,
     )
+
+
+def describe_target(url: str) -> dict[str, object]:
+    """What a run was pointed at, for the audit record. No name resolution happens here.
+
+    A load run has one fixed target. ``mode`` is always ``fixed``: open-ended discovery is not
+    supported by this runner, and a runner that adds it must record its scope and every host it
+    contacted (ADR-0001, "Revision on 2026-12-04"). Userinfo, the query and the fragment are
+    left out because they can hold credentials; ``withheld`` says which were present.
+    """
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError("load-target-invalid")
+    try:
+        port = parts.port
+    except ValueError as error:
+        raise ValueError("load-target-invalid") from error
+    if port == 0:
+        # urlsplit accepts :0. It is not a port a run can reach, and recording it as the default
+        # port would make the audit record say something other than what was attempted.
+        raise ValueError("load-target-invalid")
+    host = parts.hostname.lower()
+    kind: dict[str, object]
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        kind = {"host_kind": "hostname"}
+    else:
+        if address.is_loopback:
+            address_class = "loopback"
+        elif address.is_link_local:
+            address_class = "link-local"
+        elif address.is_private:
+            address_class = "private"
+        else:
+            address_class = "public"
+        kind = {"host_kind": "ip-literal", "address_class": address_class}
+    return {
+        "mode": "fixed",
+        "scheme": parts.scheme,
+        "host": host,
+        "port": port if port is not None else (443 if parts.scheme == "https" else 80),
+        **kind,
+        "path": parts.path or "/",
+        "withheld": [
+            name
+            for name, present in (
+                ("userinfo", parts.username is not None or parts.password is not None),
+                ("query", bool(parts.query)),
+                ("fragment", bool(parts.fragment)),
+            )
+            if present
+        ],
+    }
+
+
+def _utc(moment: datetime) -> str:
+    if moment.tzinfo is None:
+        raise ValueError("load-time-naive")
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def audit_record(
+    *,
+    run_id: str,
+    target_url: str,
+    shape: LoadShape,
+    ceilings: ResolvedCeilings,
+    window_seconds: float,
+    request_seconds: float,
+    identity: Mapping[str, str],
+    identity_kind: str,
+    started_at: datetime,
+    finished_at: datetime,
+    result: LoadResult,
+    operator: str | None = None,
+    host: str | None = None,
+    campaign_digest: str | None = None,
+    stop_file: Path | None = None,
+) -> dict[str, object]:
+    """The audit block of a load run: who, what, with which limits, and how it ended.
+
+    It holds the target, the invocation (shape, ceilings in force, the defaults they replaced
+    and each override with its flag or variable name and no secret), the breaker values, the
+    result summary and a digest of the whole block. It never holds a credential, a request body
+    or a response body. ``operator`` and ``host`` are written as given: the caller decides what
+    to record, and the record stays in the run's own output directory.
+    """
+    shape = LoadShape.model_validate(shape)
+    check_shape(shape, ceilings.effective)
+    record: dict[str, object] = {
+        "schema": "load-audit/1",
+        "run_id": run_id,
+        "tool": {"name": "interplay", "version": __version__, "engine": "load/1"},
+        "started_at": _utc(started_at),
+        "finished_at": _utc(finished_at),
+        "operator": operator,
+        "host": host,
+        "target": describe_target(target_url),
+        "invocation": {
+            "shape": shape.model_dump(),
+            "window_seconds": window_seconds,
+            "request_seconds": request_seconds,
+            "ceilings": ceilings.effective.model_dump(),
+            "default_ceilings": ceilings.defaults.model_dump(),
+            "ceilings_overridden": ceilings.overridden,
+            "ceiling_overrides": [o.model_dump() for o in ceilings.overrides],
+            "campaign_digest": campaign_digest,
+            "stop_file_used": stop_file is not None,
+        },
+        "identity": {
+            "kind": identity_kind,
+            "user_agent": identity.get("User-Agent"),
+            "run_header": "X-Interplay-Run",
+        },
+        "breaker": {
+            "baseline_sends": BASELINE_SENDS,
+            "result_window": RESULT_WINDOW,
+            "min_results": MIN_RESULTS,
+            "distress_share": list(DISTRESS_SHARE),
+            "latency_factor": LATENCY_FACTOR,
+            "baseline_floor_seconds": BASELINE_FLOOR_SECONDS,
+            "defender_streak": DEFENDER_STREAK,
+            "saturated_share": list(SATURATED_SHARE),
+        },
+        "result": {
+            "stop_reason": result.stop_reason,
+            "planned": result.planned,
+            "sent": result.sent,
+            "skipped": result.skipped,
+            "unsent": result.unsent,
+            "duration_seconds": result.duration_seconds,
+            "achieved_requests_per_second": result.achieved_requests_per_second,
+            "schedule_digest": result.schedule_digest,
+            "outcomes": dict(sorted(_count(sample.outcome for sample in result.samples).items())),
+        },
+    }
+    record["digest"] = hashlib.sha256(json_bytes(record)).hexdigest()
+    return record
+
+
+def _count(items) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for item in items:
+        counts[item] = counts.get(item, 0) + 1
+    return counts
 
 
 def _attempt_id(run_id: str, index: int) -> str:
