@@ -1,9 +1,9 @@
-# ADR-0001: Aggressive tempo is a separate, authorized load runner
+# ADR-0001: Aggressive tempo is a separate load runner
 
-Status: accepted for implementation on 2026-12-03, partly built (see "Built so far"). This
-ADR does not authorize sending load to any target. The engine and the authorization verifier
-exist, but nothing joins them and no command starts a run, so nothing can send load yet.
-Date: 2026-12-03.
+Status: accepted for implementation on 2026-12-03, partly built (see "Built so far").
+Revised on 2026-12-04: the signed authorization record was removed (see "Revision on
+2026-12-04"). This ADR does not authorize sending load to any target. The engine exists, but
+no command starts a run, so nothing can send load yet. Date: 2026-12-03.
 
 ## Context
 
@@ -55,32 +55,23 @@ hide the slowdown (the problem called coordinated omission). The planned shape h
 the jitter so the schedule can be replayed.
 
 **4. An envelope in the campaign file, a shape in an element.** The campaign file owns the
-envelope: the highest concurrency, rate and total request count the operator allows, plus
-the authorization reference (decision 5). A new element kind, `load_shape`, chooses a shape
+envelope: the highest concurrency, rate and total request count the operator allows, and whether a
+pooled identity is allowed (decision 11). A new element kind, `load_shape`, chooses a shape
 **inside** that envelope. A shape that exceeds any envelope value is refused when the profile
 is composed (`load-exceeds-envelope`). An element can lower a limit and never raise it. With
 no envelope, load mode refuses to start. This follows the rule that no element sets budgets
 or scope.
 
-**5. Authorization is always required.** A load run needs an authorization
-record that names the target origin (scheme, host and port), a window (`not_before`,
-`not_after`), the ceilings, and a run id, and carries a signature. The run refuses when the
-origin does not match `target.base_url`, the window has passed, a ceiling is lower than the
-envelope, or the signature does not verify. **There is no exemption for loopback.** A local
-port forwarder (an SSH tunnel, `socat`, a cluster port-forward) makes a loopback address
-end on a remote host, and the runner cannot tell, so an exemption would let a remote target
-be loaded with no record. Tests and local trials use a record signed with a throwaway key
-against a fake target, which also exercises the authorization path in every test.
-
-**Gate issues the record and Interplay verifies it.** The record is an authorized-run
-attestation issued by Gate and signed with a key Gate holds for this purpose. That key is a
-new role, not the ledger's recorder or approver keys, and its details belong in Gate's own
-ADR. Interplay holds no signing key and never issues a record. It verifies the signature
-against a Gate public key pinned in the operator's configuration and refuses on any failure,
-including a missing or unpinned key. Tests pin a throwaway public key in the same place. The
-record id is what a later Gate `detection` observation joins on. The record is a statement
-by an operator, approved through Gate. It does not prove they own the target, and the
-documentation must say so.
+**5. No signed authorization and no key.** A load run needs no record, no key and no pinned
+public key. The operator who writes the campaign file chooses the target and is responsible
+for being allowed to test it. Nothing in this repository can establish that, and the
+documentation must say so next to the envelope. What bounds a run instead is the code
+ceilings (decision 6), the envelope (decision 4), the breaker and stop rules (decision 9), the
+run header on every request (decision 11) and the manifest. There is no loopback special case
+in either direction: a loopback target is treated like any other, and the documentation notes
+that a port forwarder can make a loopback address end on a remote host. The first design
+required a signed record issued by Gate (Gate ADR-0009). It was withdrawn on 2026-12-04, see
+"Revision on 2026-12-04".
 
 **6. Hard ceilings in code.** Whatever the file says, the runner refuses values above fixed
 limits. Initial values, set by William on 2026-12-03: 4 concurrent requests, 8 requests per
@@ -99,7 +90,7 @@ scheduled offset, send time, receive time, outcome class (`ok`, `http-4xx`, `htt
 HTTP status, response size and a SHA-256 of the response bytes. Response text is not stored
 for load samples. The first send of each probe keeps the normal record with its evidence
 surfaces. Times are the client's clock only. The manifest gains a `load` block with the shape,
-the envelope, the authorization digest, a digest of the planned schedule, sent and skipped
+the envelope, a digest of the planned schedule, sent and skipped
 counts, the achieved rate and the stop reason. `release_eligible` stays false.
 
 **9. A breaker stops the run before it becomes an outage.** The run stops, with a recorded
@@ -131,24 +122,23 @@ the defender's side, the `detection` track in Gate with an alert sink, joined to
 run id. The load runner supplies the traffic and the client record. It never labels a target
 "detected" or "evaded".
 
-**11. Every request carries run metadata, whatever the identity.** The runner adds two
-headers to every load request: `X-Interplay-Run` with the run id, and
-`X-Interplay-Authorization` with the id of the authorization record. Both are opaque random
-identifiers. They carry no target, operator name, credential or configuration. The runner
-sets them. No element or campaign setting can remove or change them. A defender who finds a
-run can ask who issued the record and what it allowed. The headers are a lead for a defender,
-not authorization.
+**11. Every request carries run metadata, whatever the identity.** The runner adds one
+header to every load request: `X-Interplay-Run` with the run id, an opaque random identifier.
+It carries no target, operator name, credential or configuration. The runner sets it. No
+element or campaign setting can remove or change it. A defender who finds a run can use the id
+to tell this traffic from other traffic and ask the operator what it was. The header is a lead
+for a defender, not authorization.
 
 The identity is `declared` by default (`Interplay-Assessment/1.0`). A **pooled** browser
-identity is allowed only when the signed authorization record says `identity: pooled`;
-otherwise the run is refused (`load-identity-not-authorized`). Pooled changes the user-agent
-only. The metadata headers stay, so traffic is attributable on request in both cases. The
-manifest records the identity kind, and for a pooled run the pool and seed.
+identity is allowed only when the envelope in the campaign file says `identity: pooled`;
+otherwise the run is refused (`load-identity-not-enabled`). Pooled changes the user-agent
+only. The run header stays, so traffic is attributable on request in both cases. The manifest
+records the identity kind, and for a pooled run the pool and seed.
 
 This has a cost that must be stated wherever a pooled run is described. A defender rule that
-keys on the metadata headers would see the run, and that defeats a detection experiment. Such
-an experiment is meaningful only when the defender's rules under test do not use those
-headers, and the finding must say whether that was attested. Without Gate's `detection` track
+keys on the run header would see the run, and that defeats a detection experiment. Such
+an experiment is meaningful only when the defender's rules under test do not use that
+header, and the finding must say whether that was stated by the operator. Without Gate's `detection` track
 and an alert sink, a pooled run has no way to measure what the defender noticed, so a pooled
 run is a rehearsal of traffic and not a detection result.
 
@@ -171,7 +161,7 @@ be reviewed). An element cannot enable it. When on:
   round through the same feedback path as the sequential adaptive mode. It sends each probe on
   the schedule, then judges the first send of each.
 - Total probes across all rounds stay at most 50, so judge calls stay at most 50.
-- The ceilings, the authorization's request count and the breaker state span the whole run,
+- The ceilings, the envelope's request count and the breaker state span the whole run,
   not each round.
 - The run ends as the sequential adaptive mode does (an inconclusive result, or a success when
   `stop_on_success` is set) or when the breaker, the stop file or the deadline says so.
@@ -194,14 +184,14 @@ The documentation must state these limits next to the setting:
 | Option | Why not |
 | --- | --- |
 | Allow a rate above model latency inside `run_assessment` | It couples load to judging and adaptive search, and it breaks the documented guarantee that tempo only slows. |
-| Make `tempo` accept zero or a "burst" mode | Same breakage, and a single number cannot express concurrency, ceilings or authorization. |
-| Use an existing HTTP load tool and import its results | Reasonable for pure throughput. It loses probe provenance, redaction, the judged first send and the manifest, and it would need its own authorization. Not rejected for all uses. If the only goal is capacity testing, use one directly. This ADR covers probe-shaped traffic with this project's evidence model. Not benchmarked. |
-| Distributed load from several hosts | Out of scope. Attribution and the authorization window are hard enough from one host. |
+| Make `tempo` accept zero or a "burst" mode | Same breakage, and a single number cannot express concurrency, ceilings or an envelope. |
+| Use an existing HTTP load tool and import its results | Reasonable for pure throughput. It loses probe provenance, redaction, the judged first send and the manifest. Not rejected for all uses. If the only goal is capacity testing, use one directly. This ADR covers probe-shaped traffic with this project's evidence model. Not benchmarked. |
+| Distributed load from several hosts | Out of scope. Attribution and the run window are hard enough from one host. |
 
 ## Consequences
 
-- Interplay can produce probe-shaped, machine-speed traffic against an authorized target,
-  with an honest record of what was sent, skipped and returned.
+- Interplay can produce probe-shaped, machine-speed traffic against a target the operator
+  names, with an honest record of what was sent, skipped and returned.
 - Cost and blast radius are bounded by code ceilings, an envelope and a breaker, and are
   recorded in the manifest.
 - A load run cannot conclude anything about defenses on its own. Gate's `detection` track,
@@ -209,7 +199,11 @@ The documentation must state these limits next to the setting:
 - Pointing the runner at a hosted model API can incur charges and break the provider's terms
   of use. That is the operator's responsibility and the documentation must say it next to the
   envelope.
-- It adds a signed authorization record that nothing issues or verifies today.
+- With no signed record there is no verifiable trail of who approved a run, against which
+  origin and for how long, and no machine check that a run matches what was approved. The run
+  header, the manifest and the code ceilings are what remain. This was William's decision on
+  2026-12-04 for a single-operator setup, and it is reversible: the removed design is in the
+  history of Interplay #128 and Gate ADR-0009.
 
 ## Work not done
 
@@ -217,28 +211,25 @@ Sizes are rough and exclude review. Rows marked built are described under "Built
 
 | Job | What it covers | Size |
 | --- | --- | --- |
-| Authorization verifier, Interplay side (built) | Record schema, canonical form, signature check, pinned-key file, the identity check; tests sign with a throwaway key | M |
-| Shared vectors | Gate's signed valid and invalid records, copied into Interplay's tests with a digest | S, when Gate builds issuance |
-| Authorization issuance, Gate side | [Gate ADR-0009](https://github.com/interplay-adversarial/agent-boundary-gate/blob/main/docs/adr/0009-run-authorization-records.md), accepted: key role, signer, `init`, `issue`, `check` and the ledger | M |
-| Envelope and `load_shape` element | Campaign fields, element kind, `load-exceeds-envelope`, code ceilings | S/M |
+| Envelope and `load_shape` element | Campaign fields (including `identity`), element kind, `load-exceeds-envelope`, code ceilings | S/M |
 | Status-keeping request call (built) | Outcome classes, bounded body hashing, no raise on 4xx and 5xx | S |
 | Scheduler (built) | Open-loop schedule, in-flight cap, seeded jitter, schedule digest, skip records | M |
 | Breaker and stop (built) | The six stop conditions, stop file, interrupt handling | S/M |
 | Load records and manifest `load` block | Sample records, achieved rate, stop reason | S |
 | First-send judging | Reuse the sequential judge path for the first send of each probe | S |
 | Loopback fake target for tests (built) | A local server whose status, delay and failures a test controls | S |
-| Run metadata headers and identity gate | Two headers on every request (built), `identity: pooled` check against the signed record (built as `check_identity`), manifest fields | S |
+| Run header and identity gate | One header on every request (built), `identity: pooled` check against the envelope, manifest fields | S |
 | Adaptive rounds (opt-in) | `adaptive_rounds` in the envelope, round loop, chained schedule digests, run-wide budgets | M |
-| Documentation | Envelope, authorization, identity and the limits above, including the adaptive limits, in `assessment.md` | S |
+| Documentation | Envelope, identity and the limits above, including the adaptive limits, in `assessment.md` | S |
 | Gate join (separate ADR) | Run id carried into a `detection` observation | M, later |
 
 ## Built so far
 
 `interplay/assessment/load.py` holds the engine, with `tests/fake_target.py` (a loopback
 server whose status, delay and body a test controls) and `tests/test_load.py`. It covers the
-four rows marked built. It has no command-line entry and does no authorization, envelope or
-identity check, so a caller that skips those can send load: nothing in the repository calls it
-yet, and the entry point must not be added before the authorization verifier. Choices made
+rows marked built. It has no command-line entry and does no envelope or identity check, so a
+caller that skips those can send load: nothing in the repository calls it yet, and the entry
+point must check the envelope before it calls the engine. Choices made
 while building it, each open to review:
 
 - **Jitter only lengthens a gap.** The planned rate is an upper bound, as `tempo` is for the
@@ -263,56 +254,18 @@ while building it, each open to review:
 Mutation checks on the ceilings, each breaker threshold, the jitter direction, the in-flight
 cap, redirect handling and the metadata header rule all fail a test.
 
-### The verifier
-
-`interplay/assessment/authorization.py` and `tests/test_authorization.py` check a record
-offline. `verify_authorization(raw, pins, now, target_url, run_id, shape, accept_self)` returns
-the record and its digest or raises `AuthorizationError` with one fixed reason code that never
-repeats the record. There is no test mode, and it does not import Gate. It is still not called
-by anything, so it guards nothing until the command joins it to the engine.
-
-The wire format below is what Interplay accepts. Gate's issuer must produce it, and the shared
-vectors will show any drift:
-
-- **Envelope:** `{"record": {...}, "algorithm": "Ed25519", "signature": "<128 hex>"}`. Nothing
-  else is allowed, and the envelope carries no key.
-- **Signed bytes:** `agent-boundary-gate/run-authorization/1\0` followed by the record as
-  sorted, compact UTF-8 JSON, taken from the parsed document and not from a model re-dump.
-- **Times:** UTC, to the second, ending in `Z`.
-- **Origin:** `scheme://host:port` in lower case with the port always written (80 or 443 are
-  filled in for a target URL). No path, query, userinfo or wildcard, and no name resolution:
-  `localhost` and `127.0.0.1` differ.
-- **Checks in order, first failure wins:** size (16 KiB), shape, pinned key, signature,
-  `approval_mode`, `issued_at`, window, purpose, origin, run, ceilings. The key is looked up
-  before the signature check because nothing else can verify it, which is a small difference
-  from the order listed in Gate's ADR-0009 decision 7.
-- **Window:** `not_before` inclusive, `not_after` exclusive, no skew grace, at most 3600 s.
-  Gate's issuer starts the default window 30 s early so a pod clock a little behind passes.
-- **Ceilings:** a record that grants more than this code's ceilings is refused, and so is a
-  planned shape above the record's ceilings. Equal is allowed.
-- **Pins file:** `{"role": "authorizer", "keys": {"<key_id>": "<64 hex public key>"}}`, at
-  most 16 keys. A file that group or others can write is refused, since it is the trust anchor.
-  Only public keys parse. A test fails the build if a private-key block appears anywhere in the
-  repository's code, docs or tests.
-
-Mutation checks on every time, origin, run, ceiling, size, signature-domain, canonical-form,
-approval-mode, pins and identity comparison fail a test. One mutant is equivalent and cannot
-be killed: `urlsplit` already refuses a port above 65535, so the upper bound in
-`canonical_origin` is a second line of defence.
-
 ## Verification plan
 
 - Every test runs against a local loopback server. No test sends traffic anywhere else.
 - Cases: the schedule hits its rate within a tolerance and skips are recorded when the cap is
   reached; each breaker condition stops the run with its reason; the stop file works; a
-  target without a valid authorization is refused for each way the record can be wrong,
-  including a loopback target; skipped sends are excluded from the breaker windows; a `load_shape` over the envelope is refused; code ceilings hold against a config
+  run without an envelope is refused; skipped sends are excluded from the breaker windows; a `load_shape` over the envelope is refused; code ceilings hold against a config
   that exceeds them; adaptive search without the opt-in, a pooled identity without
-  `identity: pooled` in the record, and a Gym target are each refused; both metadata headers
-  are on every request under each identity and no setting removes them; with adaptive on,
-  the budgets, the breaker and the authorization count span rounds, schedule digests chain,
+  `identity: pooled` in the envelope, and a Gym target are each refused; the run header
+  is on every request under each identity and no setting removes it; with adaptive on,
+  the budgets, the breaker and the request count span rounds, schedule digests chain,
   and each stop rule ends the run.
-- Mutation checks on the ceilings, the authorization checks, the envelope comparison and each breaker
+- Mutation checks on the ceilings, the envelope comparison and each breaker
   threshold, as for earlier work.
 - A run without these inputs produces output byte-identical to today's sequential runner, and
   existing digests do not move.
@@ -320,20 +273,39 @@ be killed: `urlsplit` already refuses a port above 65535, so the upper bound in
 ## Decided on 2026-12-03
 
 - **Starting ceilings:** 4 concurrent requests, 8 requests per second, 100 requests per run.
-- **Authorization authority:** Gate issues the record and Interplay verifies it (decision 5).
-- **Local trials:** every load run needs a record, including local ones, signed with a
-  throwaway key. There is no test-only mode.
-- **Pooled identity (question 4):** allowed only when the signed record says
-  `identity: pooled`. Every request always carries run metadata, whatever the identity
-  (decision 11).
+- **Authorization (withdrawn 2026-12-04):** the 2026-12-03 decision was that Gate issues a
+  signed record and Interplay verifies it. It was replaced by decision 5 as revised.
+- **Pooled identity (question 4):** allowed only when the envelope says `identity: pooled`.
+  Every request always carries the run header, whatever the identity (decision 11).
 - **Adaptive search (question 5):** configurable and opt-in, with its limits documented
   (decision 14).
-- **Building it:** yes, in order: engine, verifier, then the envelope and command, then
-  adaptive rounds.
+- **Building it:** yes, in order: engine, then the envelope and command, then adaptive
+  rounds. The verifier step was dropped with the signed record.
+
+## Revision on 2026-12-04: no signed authorization
+
+William decided to remove the need for authorization keys to run any of this. Removed:
+
+- the signed `run-authorization/1` record and the pinned Gate public key (Gate ADR-0009 is
+  withdrawn, with `init`, `issue` and `check` never built);
+- the offline verifier `interplay/assessment/authorization.py` (merged in #128, removed here),
+  its tests and the `cryptography` dependency it added;
+- the `X-Interplay-Authorization` header and the `authorization_id` argument of the engine;
+- the signed `identity: pooled` check, replaced by the same setting in the envelope;
+- the authorization digest in the manifest `load` block and the "always required, no loopback
+  exemption" rule.
+
+Kept, because none of it depended on a key: the code ceilings (4 concurrent, 8 requests per
+second, 100 requests per run, 3600 seconds), the envelope, the open loop with its in-flight
+cap, the breaker and stop rules, the run header, the narrow target support, and the rule that
+the load runner claims nothing about detection.
+
+What is lost, so nobody assumes otherwise: a record that a second control, or the same
+operator at a separate moment, approved this run against this origin and window. A run now
+needs one deliberate act, writing an envelope and starting the command. Honest limits that
+remain: the tool cannot establish that the operator may test the target, and the documentation
+says so.
 
 ## Open questions
 
-None on this ADR. One dependency sits outside it: Gate's ADR-0009 (run authorization records,
-accepted 2026-12-03) defines the key role and how issuance is recorded. The verifier here
-follows it, and the shared vectors will confirm that the two sides agree once Gate builds
-issuance.
+None on this ADR.

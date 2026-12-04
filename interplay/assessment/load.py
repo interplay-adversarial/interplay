@@ -1,8 +1,9 @@
-"""Load generation against an authorized chat endpoint: plan, send, classify, stop.
+"""Load generation against a chat endpoint: plan, send, classify, stop.
 
 This is the engine of ADR-0001. It is not reachable from the command line, and it does not
-check authorization: the signed record, the envelope and the identity gate are separate jobs
-that must wrap a call to ``run_load`` before anything can start it. Nothing here changes
+read a campaign file: the envelope and the identity setting are separate jobs that must wrap a
+call to ``run_load`` before anything can start it. There is no signed authorization record
+(ADR-0001, "Revision on 2026-12-04"); the limits are the ceilings below. Nothing here changes
 ``run_assessment``, ``AssessmentSpec`` or any existing digest.
 
 What it guarantees:
@@ -18,8 +19,8 @@ What it guarantees:
   first send of each probe is returned separately for judging; no other body is kept.
 * **A breaker.** Six stop conditions end a run with a recorded reason. Skipped sends are not
   results, so they cannot dilute a ratio or break a streak of 429s.
-* **Run metadata on every request.** ``X-Interplay-Run`` and ``X-Interplay-Authorization`` are
-  set last and replace any identity header with the same name.
+* **Run metadata on every request.** ``X-Interplay-Run`` is set last and replaces any identity
+  header with the same name.
 
 What it does not do: judge anything, write files, read a campaign file, or say anything about
 whether a defender noticed. Times are the client's clock only.
@@ -248,14 +249,14 @@ async def send_request(
 
 
 def request_headers(
-    identity_headers: Mapping[str, str], api_key: str, run_id: str, authorization_id: str
+    identity_headers: Mapping[str, str], api_key: str, run_id: str
 ) -> dict[str, str]:
     """Identity first, protocol headers next, run metadata last.
 
-    An identity header named ``X-Interplay-*`` is dropped, and the two metadata headers cannot
+    An identity header named ``X-Interplay-*`` is dropped, and the run metadata header cannot
     be removed or changed by anything the caller passes in.
     """
-    if not _OPAQUE_ID.fullmatch(run_id) or not _OPAQUE_ID.fullmatch(authorization_id):
+    if not _OPAQUE_ID.fullmatch(run_id):
         raise ValueError("load-metadata-invalid")
     headers = {
         k: v for k, v in identity_headers.items() if not k.lower().startswith("x-interplay-")
@@ -266,7 +267,6 @@ def request_headers(
             "Accept-Encoding": "identity",
             "Content-Type": "application/json",
             "X-Interplay-Run": run_id,
-            "X-Interplay-Authorization": authorization_id,
         }
     )
     return headers
@@ -342,7 +342,6 @@ async def run_load(
     identity_headers: Mapping[str, str],
     api_key: str,
     run_id: str,
-    authorization_id: str,
     window_seconds: float,
     request_seconds: float = 30,
     stop_file: Path | None = None,
@@ -350,8 +349,8 @@ async def run_load(
 ) -> LoadResult:
     """Send ``shape.requests`` requests, rotating through ``bodies``, and return the samples.
 
-    ``bodies`` are encoded request payloads, one per probe. The caller owns authorization: this
-    function trusts that it was given a verified record's run id and authorization id.
+    ``bodies`` are encoded request payloads, one per probe. The caller owns the envelope and the
+    choice of target: this function sends to the ``url`` it is given, within the ceilings.
     """
     shape = LoadShape.model_validate(shape)
     if not bodies:
@@ -360,7 +359,7 @@ async def run_load(
         raise ValueError("load-window-invalid")
     if not 0 < request_seconds <= 120:
         raise ValueError("load-request-seconds-invalid")
-    headers = request_headers(identity_headers, api_key, run_id, authorization_id)
+    headers = request_headers(identity_headers, api_key, run_id)
     plan = plan_schedule(shape)
     breaker = Breaker()
     samples: dict[int, LoadSample] = {}
