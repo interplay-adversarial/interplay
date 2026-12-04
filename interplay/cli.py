@@ -130,6 +130,10 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser(
         "assess-catalog", help="list the profile elements in a directory with digests and summaries"
     )
+    sub.add_parser(
+        "assess-load",
+        help="send a campaign's probes as bounded load and write an audit record",
+    )
     sub.add_parser("runner-run", help="execute a method runner with durable private datasets")
     sub.add_parser("runner-recover", help="export runner journal without model calls")
     sub.add_parser("report", help="create a private offline HTML report from retained exports")
@@ -183,6 +187,7 @@ def main(argv: list[str] | None = None) -> int:
         "assess-schema",
         "assess-compile",
         "assess-catalog",
+        "assess-load",
     ):
         from interplay.assessment.cli import main as assessment_main
 

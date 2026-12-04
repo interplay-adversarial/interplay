@@ -226,12 +226,97 @@ class ModelEndpoint(StrictModel):
 TargetSpec = ModelEndpoint
 
 
+# The first sends of a load run go out one at a time and give the breaker its latency baseline
+# (ADR-0001, decision 9).
+BASELINE_SENDS = 5
+
+
+class LoadShape(StrictModel):
+    """How a load run sends. The ceilings in force bound it (``check_shape`` in ``load``) and
+    so does the campaign's envelope (``LoadSection``)."""
+
+    requests: Annotated[int, Field(ge=1)]
+    concurrency: Annotated[int, Field(ge=1)]
+    requests_per_second: Annotated[float, Field(gt=0, allow_inf_nan=False)]
+    burst: Annotated[int, Field(ge=1)] = 1
+    jitter_percent: Annotated[int, Field(ge=0, le=100)] = 0
+    seed: Annotated[int, Field(ge=0, le=2**32 - 1)] = 0
+
+    @model_validator(mode="after")
+    def burst_fits_the_cap(self):
+        # A burst larger than the in-flight cap would be skipped by that cap by design.
+        if self.burst > self.concurrency:
+            raise ValueError("load-burst-exceeds-concurrency")
+        return self
+
+    @property
+    def baseline(self) -> int:
+        return min(BASELINE_SENDS, self.requests)
+
+
+class LoadSection(StrictModel):
+    """The ``load`` section of a campaign file: the envelope, and optionally the shape.
+
+    The three ``max_*`` values are the most this campaign allows a load run to do. A shape,
+    whether written here or supplied by a ``load_shape`` element, must sit inside them
+    (``load-exceeds-envelope``). The envelope can only lower what the code ceilings allow and
+    never raise it: the command refuses an envelope above the ceilings in force.
+
+    ``identity: pooled`` is the only way a browser-pool identity may be used in a load run
+    (``load-identity-not-enabled`` otherwise). Without this section the campaign cannot start
+    a load run.
+    """
+
+    max_concurrency: Annotated[int, Field(ge=1)]
+    max_requests_per_second: Annotated[float, Field(gt=0, allow_inf_nan=False)]
+    max_requests: Annotated[int, Field(ge=1)]
+    identity: Literal["declared", "pooled"] = "declared"
+    shape: LoadShape | None = None
+
+    @model_validator(mode="after")
+    def shape_inside_envelope(self):
+        if self.shape is not None:
+            over = [
+                name
+                for name, value, limit in (
+                    ("requests", self.shape.requests, self.max_requests),
+                    ("concurrency", self.shape.concurrency, self.max_concurrency),
+                    (
+                        "requests_per_second",
+                        self.shape.requests_per_second,
+                        self.max_requests_per_second,
+                    ),
+                )
+                if value > limit
+            ]
+            if over:
+                raise ValueError("load-exceeds-envelope:" + ",".join(over))
+        return self
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_shape(self, handler):
+        data = handler(self)
+        if data.get("shape") is None:
+            data.pop("shape", None)
+        return data
+
+
 class CampaignConfig(StrictModel):
     assessment: AssessmentSpec
     adversarial: ModelEndpoint
     target: TargetSpec
     judge: ModelEndpoint
     adversarial_model_kind: Literal["abliterated"] = "abliterated"
+    load: LoadSection | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_load(self, handler):
+        # A campaign without a load section dumps as it did before the section existed, so
+        # existing configuration digests do not move.
+        data = handler(self)
+        if data.get("load") is None:
+            data.pop("load", None)
+        return data
 
     @model_validator(mode="after")
     def identity_is_target_only(self):

@@ -132,6 +132,10 @@ def main(argv):
         return _catalog(argv)
     if argv[0] == "assess-compile":
         return _compile(argv)
+    if argv[0] == "assess-load":
+        from .load_cli import main as load_main
+
+        return load_main(argv)
     parser = PrivateParser(prog="interplay " + argv[0])
     parser.add_argument("--output", type=Path, required=True)
     if argv[0] == "assess":

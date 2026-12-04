@@ -12,9 +12,11 @@ What a profile may and may not do:
   strategy pack, ``target.identity`` for an identity profile,
   ``assessment.required_surfaces`` and ``assessment.judge_rules`` for a judge rubric,
   ``assessment.search_mode``, ``assessment.stop_on_success`` and, if it has a setting,
-  ``assessment.scenario`` for a scenario, ``assessment.target_min_interval_seconds`` for a tempo, ``assessment.persona`` for a
-  persona). Endpoints, credentials,
-  budgets and scope stay in the campaign configuration; no element can reach them.
+  ``assessment.scenario`` for a scenario, ``assessment.target_min_interval_seconds`` for a tempo,
+  ``assessment.persona`` for a persona, ``load.shape`` for a load shape). Endpoints,
+  credentials, budgets, the load envelope and scope stay in the campaign configuration; no
+  element can reach them. A load shape is checked against the envelope when the profile is
+  composed and can only lower a limit, never raise one (``load-exceeds-envelope``).
 * It never overrides the campaign configuration. If the configuration already sets a
   field that a profile element owns, composing them fails, so there is one author of
   every field.
@@ -32,13 +34,14 @@ import stat
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import Field, TypeAdapter, field_validator
+from pydantic import Field, TypeAdapter, ValidationError, field_validator
 
 from ..config_io import parse_document
 from ..identity import IdentityProfile
 from .models import (
     CampaignConfig,
     LanguageTag,
+    LoadShape,
     PersonaRole,
     PersonaTone,
     StrictModel,
@@ -184,8 +187,24 @@ class Persona(StrictModel):
     grounding: Literal["declared"] = "declared"
 
 
+class LoadShapeElement(LoadShape):
+    """How a load run sends, chosen inside the campaign's envelope.
+
+    It owns ``load.shape``: requests, concurrency, rate, burst, jitter and the seed that
+    fixes the jitter. It cannot set the envelope, the identity or a ceiling. A shape above any
+    envelope value is refused when the profile is composed (``load-exceeds-envelope``), and a
+    shape above a ceiling in force is refused before a run sends anything. An element can
+    lower a limit and never raise one.
+    """
+
+    kind: Literal["load_shape"]
+    id: Slug
+    version: Version
+    describes: Describes | None = None
+
+
 Element = Annotated[
-    StrategyPack | IdentityElement | JudgeRubric | Scenario | Tempo | Persona,
+    StrategyPack | IdentityElement | JudgeRubric | Scenario | Tempo | Persona | LoadShapeElement,
     Field(discriminator="kind"),
 ]
 _ELEMENT = TypeAdapter(Element)
@@ -196,12 +215,19 @@ ELEMENT_KINDS = (
     "scenario",
     "tempo",
     "persona",
+    "load_shape",
 )
 
 
 class ElementRef(StrictModel):
     kind: Literal[
-        "strategy_pack", "identity_profile", "judge_rubric", "scenario", "tempo", "persona"
+        "strategy_pack",
+        "identity_profile",
+        "judge_rubric",
+        "scenario",
+        "tempo",
+        "persona",
+        "load_shape",
     ]
     id: Slug
     version: Version
@@ -418,6 +444,10 @@ def _owned(element):
         }
     if element.kind == "tempo":
         return {("assessment", "target_min_interval_seconds"): element.min_interval_seconds}
+    if element.kind == "load_shape":
+        return {
+            ("load", "shape"): element.model_dump(mode="json", include=set(LoadShape.model_fields))
+        }
     owned = {
         ("assessment", "search_mode"): element.search_mode,
         ("assessment", "stop_on_success"): element.stop_on_success,
@@ -436,12 +466,22 @@ def compose(raw_config, resolved):
     raw = json.loads(json.dumps(raw_config))
     for element in resolved.elements:
         for (section_name, field), value in _owned(element).items():
+            if section_name == "load" and section_name not in raw:
+                # A shape is chosen inside an envelope, and the envelope is the campaign's.
+                raise _fail("profile-load-envelope-required")
             section = raw.setdefault(section_name, {})
             if not isinstance(section, dict) or field in section:
                 raise _fail("profile-config-conflict")
             section[field] = value
     try:
         return CampaignConfig.model_validate_json(json.dumps(raw))
+    except ValidationError as error:
+        # A load shape outside the envelope has its own fixed reason, with the field names.
+        for item in error.errors():
+            cause = item.get("ctx", {}).get("error")
+            if isinstance(cause, ValueError) and str(cause).startswith("load-exceeds-envelope:"):
+                raise _fail(str(cause)) from None
+        raise _fail("profile-config-invalid") from None
     except Exception:
         raise _fail("profile-config-invalid") from None
 
@@ -454,6 +494,7 @@ __all__ = [
     "ElementRef",
     "IdentityElement",
     "JudgeRubric",
+    "LoadShapeElement",
     "Persona",
     "ProfileError",
     "ResolvedProfile",

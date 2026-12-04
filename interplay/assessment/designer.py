@@ -117,7 +117,9 @@ def _serial(value):
 
 
 class DataDesignerBackend:
-    def __init__(self, adversarial, judge, *, adversarial_key, judge_key, artifact_path):
+    def __init__(self, adversarial, judge, *, adversarial_key, judge_key=None, artifact_path):
+        """``judge`` may be ``None`` for a run that only generates (``interplay assess-load``
+        does not judge yet); ``judge()`` then has no model to call."""
         import data_designer.config as dd
         from data_designer.interface import DataDesigner
         from packaging.version import Version
@@ -126,7 +128,8 @@ class DataDesignerBackend:
             raise ValueError("assessment-designer-version-unsupported")
         providers = []
         self.models = []
-        for role, endpoint in (("adversarial", adversarial), ("judge", judge)):
+        roles = [("adversarial", adversarial)] + ([("judge", judge)] if judge is not None else [])
+        for role, endpoint in roles:
             providers.append(
                 dd.ModelProvider(
                     name=role, endpoint=endpoint.base_url, provider_type="openai", api_key=role

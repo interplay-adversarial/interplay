@@ -859,3 +859,168 @@ async def test_operator_and_host_are_optional_and_recorded_as_null_when_absent()
         record, _ = await audited(target, operator=None, host=None, campaign_digest=None)
     assert (record["operator"], record["host"]) == (None, None)
     assert record["invocation"]["campaign_digest"] is None
+
+
+async def test_the_audit_record_has_a_status_a_profile_and_a_pooled_identitys_entry():
+    pooled = {
+        "profile": "check",
+        "version": 1,
+        "mode": "browser-pool",
+        "pool": "browser-ua-pool/1",
+        "entry": "chrome-linux",
+        "headers": {},
+    }
+    profile = {"id": "p", "version": 2, "digest": "sha256:" + "a" * 64}
+    with FakeTarget() as target:
+        record, _ = await audited(
+            target, identity_kind="pooled", identity_record=pooled, profile=profile
+        )
+        plain, _ = await audited(target)
+    assert record["status"] == "run"
+    assert record["invocation"]["profile"] == profile
+    assert plain["invocation"]["profile"] is None
+    assert record["identity"] == {
+        "kind": "pooled",
+        "user_agent": "Interplay-Assessment/1.0",
+        "run_header": "X-Interplay-Run",
+        "pool": "browser-ua-pool/1",
+        "entry": "chrome-linux",
+        "profile": "check",
+    }
+    assert "pool" not in plain["identity"]
+
+
+def refused(**changes):
+    arguments = {
+        "run_id": RUN,
+        "reason": "load-envelope-required",
+        "started_at": START,
+        "finished_at": START + timedelta(seconds=1),
+    }
+    return load.refusal_record(**{**arguments, **changes})
+
+
+def test_a_refusal_record_has_the_audit_layout_with_no_result():
+    record = refused(
+        operator="alice",
+        host="lab-1",
+        target_url="https://user:pw@api.example.com:8443/v1/chat/completions?key=SECRET#frag",
+        shape=shape(),
+        ceilings=load.resolve_ceilings(cli={"requests": 150}),
+        window_seconds=30,
+        request_seconds=5,
+        identity=IDENTITY,
+        identity_kind="declared",
+        campaign_digest="sha256:" + "c" * 64,
+    )
+    assert (record["schema"], record["status"], record["reason"]) == (
+        "load-audit/1",
+        "refused",
+        "load-envelope-required",
+    )
+    assert record["result"] is None
+    assert record["target"]["host"] == "api.example.com" and record["target"]["port"] == 8443
+    assert record["target"]["withheld"] == ["userinfo", "query", "fragment"]
+    assert "SECRET" not in json.dumps(record) and "pw" not in record["target"].values()
+    invocation = record["invocation"]
+    assert invocation["ceilings_overridden"] is True
+    assert invocation["ceiling_overrides"][0]["name"] == "--max-requests"
+    assert invocation["shape"]["requests"] == 15
+    assert record["identity"]["user_agent"] == "Interplay-Assessment/1.0"
+    assert (record["started_at"], record["finished_at"]) == (
+        "2026-12-04T15:00:00Z",
+        "2026-12-04T15:00:01Z",
+    )
+    body = {k: v for k, v in record.items() if k != "digest"}
+    assert record["digest"] == hashlib.sha256(load.json_bytes(body)).hexdigest()
+
+
+def test_a_refusal_record_with_nothing_known_keeps_every_key_and_leaves_the_rest_empty():
+    record = refused()
+    assert record["target"] is None and record["identity"] is None
+    assert record["invocation"]["ceilings"] is None
+    assert record["invocation"]["ceiling_overrides"] is None
+    assert record["invocation"]["shape"] is None
+    assert record["operator"] is None and record["host"] is None
+    assert refused(status="failed", reason="load-run-failed")["status"] == "failed"
+
+
+@pytest.mark.parametrize(
+    "reason", ["", "Has Capitals", "has space", "token=SECRET value", "x" * 121, "a\nb", "-dash"]
+)
+def test_a_refusal_reason_must_be_a_fixed_code(reason):
+    with pytest.raises(ValueError, match="load-refusal-reason-invalid"):
+        refused(reason=reason)
+
+
+def test_a_refusal_for_an_unreadable_target_leaves_the_target_empty_instead_of_failing():
+    assert refused(target_url="ftp://host/x")["target"] is None
+
+
+def lines(resolved=None, **changes):
+    arguments = {
+        "run_id": RUN,
+        "target_url": "http://user:pw@127.0.0.1:8080/v1/chat/completions?key=SECRET",
+        "shape": shape(),
+        "ceilings": resolved or load.resolve_ceilings(),
+        "window_seconds": 600,
+        "request_seconds": 30,
+        "identity_kind": "declared",
+        "user_agent": "Interplay-Assessment/1.0",
+    }
+    return load.startup_lines(**{**arguments, **changes})
+
+
+def test_startup_lines_show_the_run_the_target_the_shape_and_the_ceilings():
+    text = "\n".join(lines())
+    assert f"run={RUN}" in text
+    assert "target=http://127.0.0.1:8080/v1/chat/completions host_kind=ip-literal" in text
+    assert "address_class=loopback" in text
+    assert "shape requests=15 concurrency=4 requests_per_second=8 burst=1" in text
+    assert "window_seconds=600 request_seconds=30" in text
+    assert (
+        'identity kind=declared user_agent="Interplay-Assessment/1.0" header=X-Interplay-Run'
+        in text
+    )
+    assert "ceilings concurrency=4 requests_per_second=8 requests=100 window_seconds=3600" in text
+    assert "overridden=false" in text and "override ceiling" not in text
+    assert "SECRET" not in text and "user:pw" not in text
+
+
+def test_startup_lines_have_one_override_line_per_override_naming_its_source():
+    resolved = load.resolve_ceilings(
+        cli={"requests": 150, "requests_per_second": 12.5},
+        env={"INTERPLAY_LOAD_MAX_CONCURRENCY": "6", "INTERPLAY_LOAD_MAX_REQUESTS": "999"},
+    )
+    out = lines(resolved)
+    overrides = [line for line in out if line.startswith("override ")]
+    assert overrides == [
+        "override ceiling=concurrency source=env name=INTERPLAY_LOAD_MAX_CONCURRENCY "
+        "default=4 effective=6",
+        "override ceiling=requests_per_second source=cli name=--max-requests-per-second "
+        "default=8 effective=12.5",
+        "override ceiling=requests source=cli name=--max-requests default=100 effective=150",
+    ]
+    assert out[-1] == (
+        "ceilings concurrency=6 requests_per_second=12.5 requests=150 window_seconds=3600 "
+        "overridden=true"
+    )
+    assert out.index(overrides[0]) < len(out) - 1
+
+
+def test_a_hostname_target_says_it_was_not_resolved():
+    assert "address_class=unresolved" in "\n".join(lines(target_url="https://api.example.com/v1/x"))
+
+
+def test_the_engine_accepts_a_thread_event_as_its_stop_signal():
+    import threading
+
+    stop = threading.Event()
+    stop.set()
+
+    async def go():
+        with FakeTarget() as target:
+            return await run(target, stop_event=stop)
+
+    result = asyncio.run(go())
+    assert result.stop_reason == "operator-stop" and result.sent == 0
