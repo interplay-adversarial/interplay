@@ -271,7 +271,7 @@ Sizes are rough and exclude review. Rows marked built are described under "Built
 | Breaker and stop (built) | The six stop conditions, stop file, interrupt handling | S/M |
 | Audit record `load-audit/1` (built) | `audit_record` and `refusal_record`: target, invocation, ceilings and overrides, profile, identity, breaker values, outcome and digest, written by the command | S |
 | Ceiling overrides (built as `resolve_ceilings`) | Defaults, environment, command line, strict parsing, recorded source | S |
-| First-send judging | Reuse the sequential judge path for the first send of each probe | S |
+| First-send judging (built, opt-in `--judge`) | `judge_update` shared with the sequential runner, `load_judging.judge_first_sends`, `load-judgments.jsonl`, the judge endpoint named in the log and the manifest | S |
 | Loopback fake target for tests (built) | A local server whose status, delay and failures a test controls | S |
 | Run header and identity gate (built) | One header on every request, `identity: pooled` check against the envelope, pool and entry in the record | S |
 | Adaptive rounds (opt-in) | `adaptive_rounds` in the envelope, round loop, chained schedule digests, run-wide budgets | M |
@@ -294,7 +294,7 @@ the engine. Choices made while building, each open to review:
   the field names, before anything is sent.
 - **The record is written by the command.** `audit_record` and `refusal_record` return the
   dictionary and its digest and the command writes them as the `load` block of `manifest.json`
-  (schema `interplay-load-manifest/1`, `release_eligible: false`, `judged: false`), with the
+  (schema `interplay-load-manifest/1`, `release_eligible: false`, `judged` false unless `--judge` produced a verdict), with the
   per-send samples in `load-samples.jsonl` and its SHA-256 and count in the manifest. The record
   has a `status`: `run`, `refused` or `failed`. A refused or failed record has the same layout,
   a fixed `reason` code, `result: null` and `null` for anything not known yet.
@@ -310,9 +310,11 @@ the engine. Choices made while building, each open to review:
   target that answers in a millisecond does not make ordinary variation a trip.
 - **The stop reason is the first one seen,** with `completed` when none fired. A breaker that
   fires while the last requests are returning is still reported.
-- **`first_send` marks the first planned send of a probe.** If that send was skipped, the
-  probe has no body to judge. The first-send judging job must decide what to do about it. The
-  command does not keep any response body today, so nothing is judged (`judged: false`).
+- **`first_send` marks the first planned send of a probe.** `--judge` judges that send and only
+  that one. If it was skipped by the in-flight cap the probe is left unjudged
+  (`first-send-skipped`) and no later send takes its place: a verdict must name the send that
+  produced it. William accepted this on 2026-12-04 over judging the next completed send or marking
+  the probe incomplete. A probe whose first send never went out is `first-send-unsent`.
 - **Interrupt handling is a stop event.** The engine stops when an event it was given is set or
   the stop file appears. The command wires SIGTERM and SIGINT to that event (a thread event, so
   a signal during probe generation is seen too). A signal while probes are generated raises out
@@ -344,9 +346,15 @@ the engine. Choices made while building, each open to review:
   from the campaign before the campaign is validated, and only the scheme, host, port and path
   are kept. A refusal reason is a fixed code: a value shaped like anything else is rejected, so
   no input is copied into the record.
-- **The judge is not used.** The campaign still has a `judge` section, because it is the one
-  campaign format, but the command resolves no judge credential and builds no judge model. The
-  probe generator accepts a missing judge for this reason.
+- **Judging is opt-in and runs after the load.** Without `--judge` the command resolves no judge
+  credential and builds no judge model. With it, the judge credential is checked before anything
+  is sent, the startup log and `manifest.json` name the judge endpoint (the first response
+  bodies go there), and judging starts when the load has stopped, so it adds no request to the
+  target and cannot change the rate. It has its own deadline of `campaign_seconds`, runs one
+  probe at a time, and can be stopped by a signal or the stop file; the probes it did not reach
+  are `judge-stopped` and the exit status is 1. The verdict logic is `runner.judge_update`, the
+  function `run_assessment` uses, so a verdict means the same in both. The judge's reasoning goes
+  to `load-judgments.jsonl`, not into the audit record, which holds no model-written text.
 - **Operator and host.** The operator is `--operator` (letters, digits and `._@+:/-`, at most
   100) or the login name, `null` when none can be found; the host is the host name, which in a
   pod is the pod name.

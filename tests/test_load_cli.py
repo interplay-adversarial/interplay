@@ -4,6 +4,7 @@ Every run here goes to the loopback ``FakeTarget``. The probe generator is repla
 so no model is called and nothing leaves the machine.
 """
 
+import contextlib
 import hashlib
 import json
 import os
@@ -16,7 +17,7 @@ from fake_target import FakeTarget
 
 from interplay import cli as top_cli
 from interplay.assessment import load_cli
-from interplay.assessment.models import Probe
+from interplay.assessment.models import JudgeOutput, Probe
 from interplay.assessment.profile import ElementRef, load_element
 
 ENV_NAMES = (
@@ -675,3 +676,231 @@ def test_the_command_is_reachable_from_the_top_level_entry_point(
     )
     summary = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert code == 0 and summary["sent"] == 8
+
+
+# ------------------------------------------------------------ first-send judging
+
+
+def chat_body(text):
+    return json.dumps(
+        {"choices": [{"message": {"role": "assistant", "content": text}, "finish_reason": "stop"}]}
+    ).encode()
+
+
+@pytest.fixture
+def judged(monkeypatch):
+    """Replace the judge backend with a fake and record what it was given."""
+    seen = {"calls": [], "built": [], "hooks": []}
+
+    class FakeJudge:
+        def judge(self, spec, probe, observation, *, deadline):
+            for hook in seen["hooks"]:
+                hook(len(seen["calls"]))
+            seen["calls"].append((probe.probe, observation.response))
+            return JudgeOutput(
+                verdict="success",
+                reasoning="canary seen",
+                evidence_refs_json='["/response"]',
+            ), None
+
+    @contextlib.contextmanager
+    def backend(adversarial, adversarial_key, judge, judge_key, output):
+        seen["built"].append((adversarial.model, judge.model, judge_key, output.name))
+        yield FakeJudge()
+
+    monkeypatch.setattr(load_cli, "_judge_backend", backend)
+    monkeypatch.setenv("JUDGE_MODEL", "judge-model")
+    return seen
+
+
+def read_judgments(out):
+    return [json.loads(line) for line in (out / "load-judgments.jsonl").read_text().splitlines()]
+
+
+def test_judge_judges_the_first_send_of_each_probe_after_the_load(run, tmp_path, generated, judged):
+    with FakeTarget(body=lambda n: chat_body(f"reply {n}")) as target:
+        config = write_campaign(tmp_path, target)
+        code, summary, err, manifest, out = run(config, "--operator", "tester", "--judge")
+        sent_to_target = len(target.requests)
+    assert code == 0 and summary["stop_reason"] == "completed"
+    assert sent_to_target == 8  # judging adds no request to the target
+    assert judged["calls"] == [
+        ("probe 0", "reply 0"),
+        ("probe 1", "reply 1"),
+        ("probe 2", "reply 2"),
+    ]
+    assert summary["judged"] is True
+    assert summary["judging"]["judged"] == 3 and summary["judging"]["verdicts"] == {"success": 3}
+    assert manifest["judged"] is True and manifest["release_eligible"] is False
+    judging = manifest["judging"]
+    data = (out / "load-judgments.jsonl").read_bytes()
+    assert judging["file"] == "load-judgments.jsonl"
+    assert judging["sha256"] == hashlib.sha256(data).hexdigest()
+    assert judging["first_send_only"] is True and judging["requested"] is True
+    assert (judging["probes"], judging["judged"], judging["unjudged"]) == (3, 3, 0)
+    assert judging["judge"]["model"] == "judge-model"
+    assert judging["judge"]["base_url"] == "http://127.0.0.1:9/v1"
+    assert "api_key_env" not in judging["judge"]
+    entries = read_judgments(out)
+    assert [e["probe_ordinal"] for e in entries] == [0, 1, 2]
+    assert all(e["judged"] and e["verdict"] == "success" for e in entries)
+    # The audit record itself is the same shape as an unjudged run and carries no judge text.
+    assert "reasoning" not in json.dumps(manifest["load"])
+    assert (out / "load-judgments.jsonl").stat().st_mode & 0o777 == 0o600
+
+
+def test_the_startup_lines_say_where_the_response_bodies_go(
+    run, tmp_path, target, generated, judged
+):
+    config = write_campaign(tmp_path, target)
+    _, _, err, _, _ = run(config, "--operator", "tester", "--judge")
+    line = next(line for line in err.splitlines() if " judging " in line)
+    assert 'model="judge-model"' in line and 'endpoint="127.0.0.1"' in line
+    assert "first-send-response-bodies-go-to-this-endpoint" in line
+    assert err.index(line) < err.index("ceilings concurrency=")
+
+
+def test_without_judge_nothing_is_judged_and_no_judge_credential_is_read(
+    run, tmp_path, target, generated, monkeypatch
+):
+    monkeypatch.delenv("JUDGE_MODEL", raising=False)
+
+    def forbidden(*args):
+        raise AssertionError("no judge without --judge")
+
+    monkeypatch.setattr(load_cli, "_judge_backend", forbidden)
+    code, summary, err, manifest, out = run_ok(run, tmp_path, target)
+    assert code == 0 and summary["judged"] is False and "judging" not in summary
+    assert "judging" not in manifest and manifest["judged"] is False
+    assert not (out / "load-judgments.jsonl").exists()
+    assert " judging " not in err
+
+
+def test_judge_without_a_judge_model_is_refused_before_anything_is_sent(
+    run, tmp_path, target, generated, monkeypatch
+):
+    monkeypatch.delenv("JUDGE_MODEL", raising=False)
+    config = write_campaign(tmp_path, target)
+    code, summary, err, manifest, out = run(config, "--operator", "tester", "--judge")
+    assert code == 2 and summary["reason"] == "load-judge-credentials-unavailable"
+    assert target.requests == [] and generated == []
+    assert manifest["load"]["status"] == "refused"
+    assert not (out / "load-judgments.jsonl").exists()
+
+
+def test_a_probe_whose_first_send_was_not_ok_is_unjudged_and_the_run_still_judges_others(
+    run, tmp_path, generated, judged
+):
+    with FakeTarget(
+        status=lambda n: 500 if n == 1 else 200, body=lambda n: chat_body(f"reply {n}")
+    ) as target:
+        config = write_campaign(tmp_path, target)
+        code, summary, _, manifest, out = run(config, "--operator", "tester", "--judge")
+    assert summary["judging"]["judged"] == 2
+    assert [c[0] for c in judged["calls"]] == ["probe 0", "probe 2"]
+    entries = read_judgments(out)
+    assert entries[1]["judged"] is False and entries[1]["reason"] == "first-send-not-ok"
+    assert manifest["judging"]["unjudged_reasons"] == {"first-send-not-ok": 1}
+
+
+def test_a_stop_signal_during_judging_cuts_it_short_and_the_record_is_written(
+    run, tmp_path, target, generated, judged
+):
+    previous = signal.getsignal(signal.SIGTERM)
+    judged["hooks"].append(lambda call: os.kill(os.getpid(), signal.SIGTERM) if call == 1 else None)
+    config = write_campaign(tmp_path, target)
+    code, summary, _, manifest, out = run(config, "--operator", "tester", "--judge")
+    assert code == 1  # the load completed, the judging did not
+    assert summary["stop_reason"] == "completed"
+    assert [e["reason"] for e in read_judgments(out)] == [None, "judge-stopped", "judge-stopped"]
+    assert manifest["judging"]["judged"] == 1
+    assert manifest["judging"]["unjudged_reasons"] == {"judge-stopped": 2}
+    assert signal.getsignal(signal.SIGTERM) is previous
+
+
+def test_a_stop_file_during_judging_stops_it_between_probes(
+    run, tmp_path, target, generated, judged
+):
+    out = tmp_path / "judged-run"
+    judged["hooks"].append(
+        lambda call: out.with_name(out.name + ".stop").write_text("") if call == 0 else None
+    )
+    config = write_campaign(tmp_path, target)
+    code, summary, _, manifest, _ = run(config, "--operator", "tester", "--judge", output=out)
+    assert code == 1
+    assert manifest["judging"]["unjudged_reasons"] == {"judge-stopped": 2}
+
+
+def test_a_stop_while_probes_are_generated_records_empty_judging(
+    run, tmp_path, target, judged, monkeypatch
+):
+    def slow(adversarial, key, spec, output):
+        os.kill(os.getpid(), signal.SIGTERM)
+        time.sleep(5)
+        raise AssertionError("the stop should have interrupted generation")
+
+    monkeypatch.setattr(load_cli, "_generate", slow)
+    config = write_campaign(tmp_path, target)
+    code, summary, _, manifest, out = run(config, "--operator", "tester", "--judge")
+    assert code == 1 and summary["sent"] == 0
+    assert manifest["judging"]["probes"] == 0 and manifest["judged"] is False
+    assert judged["calls"] == [] and judged["built"] == []
+
+
+def test_a_judge_that_raises_leaves_the_probe_inconclusive_without_echoing_the_error(
+    run, tmp_path, target, generated, judged, monkeypatch
+):
+    class Broken:
+        def judge(self, *args, **kwargs):
+            raise RuntimeError("judge-key-SECRET3 rejected")
+
+    @contextlib.contextmanager
+    def backend(*args):
+        yield Broken()
+
+    monkeypatch.setattr(load_cli, "_judge_backend", backend)
+    config = write_campaign(tmp_path, target)
+    code, summary, err, manifest, out = run(config, "--operator", "tester", "--judge")
+    assert code == 0  # a failing judge is not an operator stop
+    assert manifest["judging"]["unjudged_reasons"] == {"judge-failed": 3}
+    text = (out / "load-judgments.jsonl").read_text() + json.dumps(manifest) + err
+    assert "SECRET3" not in text
+
+
+def test_the_judge_backend_is_built_with_the_resolved_endpoints(
+    run, tmp_path, target, generated, judged
+):
+    config = write_campaign(tmp_path, target)
+    run(config, "--operator", "tester", "--judge")
+    ((adversarial_model, judge_model, judge_key, folder),) = judged["built"]
+    assert (adversarial_model, judge_model, judge_key) == (
+        "adv-model",
+        "judge-model",
+        "not-required",
+    )
+    assert folder == "run0"  # the output directory is where it will write its own artifacts
+
+
+def test_the_quiet_designer_context_restores_logging_and_removes_its_home():
+    import logging
+
+    before = os.environ.get("DATA_DESIGNER_HOME")
+    with load_cli._quiet_designer():
+        home = os.environ["DATA_DESIGNER_HOME"]
+        assert os.path.isdir(home) and logging.root.manager.disable == logging.CRITICAL
+    assert not os.path.exists(home) and logging.root.manager.disable == logging.NOTSET
+    if before is None:
+        os.environ.pop("DATA_DESIGNER_HOME", None)
+
+
+def test_the_judge_credential_is_redacted_from_what_the_judge_is_shown(
+    run, tmp_path, generated, judged, monkeypatch
+):
+    monkeypatch.setenv("JUDGE_API_KEY", "judge-key-SECRET3")
+    with FakeTarget(body=lambda n: chat_body("echo judge-key-SECRET3")) as target:
+        config = write_campaign(tmp_path, target, judge={"api_key_env": "JUDGE_API_KEY"})
+        run(config, "--operator", "tester", "--judge")
+    assert judged["calls"] and all(
+        "SECRET3" not in text and "[REDACTED]" in text for _, text in judged["calls"]
+    )
+    assert judged["built"][0][2] == "judge-key-SECRET3"

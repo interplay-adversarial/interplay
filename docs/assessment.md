@@ -293,7 +293,7 @@ ceiling above 3600 changes nothing.
 ```bash
 interplay assess-load --config campaign.yaml --output runs/load-1 \
     [--profile profile.yaml --elements elements/] \
-    [--operator NAME] [--max-requests 300 ...]
+    [--operator NAME] [--max-requests 300 ...] [--judge]
 ```
 
 The campaign file must be private (mode 0600), `--output` must not exist, and the target and
@@ -305,8 +305,8 @@ recorded as skipped and is not queued. A run stops on any of six conditions, eac
 `inflight-saturated`, `operator-stop` and `window-closed`. To stop one, send SIGTERM or SIGINT or
 create the file `<output>.stop` next to the output directory. In a pod, give the grace period
 more than `target.request_seconds`, because requests already out finish first; SIGKILL leaves no
-record. The command does not judge anything yet, so a load run produces timing and outcome
-classes, not verdicts, and says nothing about whether a defender noticed.
+record. Without `--judge` a load run produces timing and outcome classes, not verdicts, and says
+nothing about whether a defender noticed; see "First-send judging" below for what `--judge` adds.
 
 **What it logs.** Before the first send, standard error gets one line per fact, `key=value`
 words, each starting `interplay assess-load: `:
@@ -337,6 +337,37 @@ digest of the record. It never holds a credential or a body. A run that is refus
 the output directory exists writes the same record with a `reason` code, `status: refused` or
 `failed`, and no result. Open-ended discovery is not supported; a runner that added it would have
 to record its scope and every host it contacted.
+
+**First-send judging (`--judge`).** Off by default, so a run still needs no judge credential.
+With `--judge`, the command judges the **first planned send of each probe** after the load has
+stopped, with the campaign's `judge` endpoint and the same judge path and evidence rules as
+`interplay assess` (a verdict counts only if its evidence references point at something in the
+response; otherwise it is `inconclusive`). Later sends of a probe are load, not evidence, and no
+other body is read or kept. Three things to know:
+
+- **The bodies leave the machine.** Each judged first response is sent to the judge endpoint. The
+  startup lines say so (`judging first_send_only=true model=... endpoint=...`) and the manifest's
+  `judging.judge` records the endpoint, without a key. A judge credential or model that is not
+  available is refused before anything is sent (`load-judge-credentials-unavailable`).
+- **A skipped first send is left unjudged.** If the in-flight cap skipped a probe's first send,
+  that probe has no verdict and the record says why (`first-send-skipped`). A later send is not
+  judged in its place, so a verdict never moves to a send other than the one it names. Other
+  unjudged reasons are fixed codes: `first-send-unsent` (the run stopped before it),
+  `first-send-not-ok` (not a usable response), `first-send-invalid`, `judge-stopped`,
+  `judge-deadline`, `judge-failed`, `judge-evidence-unsupported` and
+  `required-evidence-missing`. A judge that fails leaves the probe `inconclusive`, as in
+  `interplay assess`, and its error text is never recorded.
+- **It runs after the load, so it adds no request to the target.** The load window is
+  `assessment.campaign_seconds`; judging has its own deadline of the same length and runs one
+  probe at a time. SIGTERM, SIGINT or the stop file stops it between probes (or inside a judge
+  call), leaves the rest `judge-stopped` and exits 1, because the judging was cut short.
+
+`load-judgments.jsonl` has one line per probe: the send, its outcome class, whether it was
+judged, the verdict, the reason when it was not, and the judge's reasoning and evidence
+references. The manifest holds its SHA-256, the counts, the verdict totals and the reasons.
+`judged` in the manifest and the summary is true only when at least one probe has a verdict. A
+verdict is a model's reading of one response. It is not proof that the target was compromised or
+that a defender noticed, and a load run is never release-eligible.
 
 **Identity.** The default is `Interplay-Assessment/1.0`. A browser-pool identity on the target
 is allowed only when the envelope says `identity: pooled` (`load-identity-not-enabled`

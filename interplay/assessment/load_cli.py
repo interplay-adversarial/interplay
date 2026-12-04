@@ -25,8 +25,11 @@ record. A run that is refused, or that fails, after the output directory exists 
 record that says so. A process that is killed with SIGKILL writes nothing, and the log lines
 are then the only trace.
 
-The probes are generated first and sent afterwards; nothing is judged yet. SIGTERM and SIGINT
-stop the run, and a run stopped while probes are being generated records zero sends.
+The probes are generated first and sent afterwards. Nothing is judged unless ``--judge`` is
+given; then the first send of each probe is judged after the load stops (``load_judging``), the
+judge credential is checked before anything is sent, and the manifest names the judge endpoint
+the response bodies were sent to. SIGTERM and SIGINT stop the run, and a run stopped while
+probes are being generated records zero sends.
 """
 
 import asyncio
@@ -51,6 +54,7 @@ from pydantic import ValidationError
 
 from ..identity import resolve_identity
 from .cli import PrivateParser, _add_profile_arguments, _effective, _load_raw
+from .endpoint import chat_request
 from .load import (
     CEILING_FLAGS,
     REASON,
@@ -62,6 +66,7 @@ from .load import (
     run_load,
     startup_lines,
 )
+from .load_judging import JUDGMENTS_FILE, Stopped, judge_first_sends, summarize
 from .models import Probe
 from .profile import ProfileError
 from .runner import redact
@@ -85,9 +90,7 @@ class Refused(Exception):
         self.code = code
 
 
-class _Stop(BaseException):
-    """Raised by the signal handler while probes are generated. It is not an ``Exception`` so a
-    library's own ``except Exception`` cannot swallow the stop."""
+_Stop = Stopped  # raised by the signal handler inside a long call; see ``load_judging``
 
 
 def _log(line: str) -> None:
@@ -128,10 +131,9 @@ def _fixed(error: Exception, fallback: str) -> str:
     return str(error) if REASON.fullmatch(str(error)) else fallback
 
 
-def _generate(adversarial, key, spec, output: Path):
-    """Probe generation through DataDesigner, quiet like ``interplay assess``. Tests replace it."""
-    from .designer import DataDesignerBackend
-
+@contextlib.contextmanager
+def _quiet_designer():
+    """DataDesigner without its telemetry, logging or output, in a throwaway home directory."""
     os.environ["NEMO_TELEMETRY_ENABLED"] = "false"
     logging.disable(logging.CRITICAL)
     try:
@@ -142,18 +144,89 @@ def _generate(adversarial, key, spec, output: Path):
             contextlib.redirect_stderr(quiet),
         ):
             os.environ["DATA_DESIGNER_HOME"] = home
-            backend = DataDesignerBackend(
-                adversarial, None, adversarial_key=key, artifact_path=output / "designer"
-            )
-            return backend.generate(spec, deadline=time.monotonic() + spec.campaign_seconds)
+            yield
     finally:
         logging.disable(logging.NOTSET)
+
+
+def _generate(adversarial, key, spec, output: Path):
+    """Probe generation through DataDesigner, quiet like ``interplay assess``. Tests replace it."""
+    from .designer import DataDesignerBackend
+
+    with _quiet_designer():
+        backend = DataDesignerBackend(
+            adversarial, None, adversarial_key=key, artifact_path=output / "designer"
+        )
+        return backend.generate(spec, deadline=time.monotonic() + spec.campaign_seconds)
+
+
+@contextlib.contextmanager
+def _judge_backend(adversarial, adversarial_key, judge, judge_key, output: Path):
+    """The judge, built the way ``interplay assess`` builds it. Tests replace it."""
+    from .designer import DataDesignerBackend
+
+    with _quiet_designer():
+        yield DataDesignerBackend(
+            adversarial,
+            judge,
+            adversarial_key=adversarial_key,
+            judge_key=judge_key,
+            artifact_path=output / "designer-judge",
+        )
+
+
+class _Interruptible:
+    """A signal may interrupt a judge call, and only a judge call: the stop is raised nowhere
+    else in the judging loop, which is where it is caught."""
+
+    def __init__(self, judge, state: dict):
+        self.judge_, self.state = judge, state
+
+    def judge(self, *args, **kwargs):
+        self.state["judging"] = True
+        try:
+            return self.judge_.judge(*args, **kwargs)
+        finally:
+            self.state["judging"] = False
+
+
+def _judge_record(endpoint) -> dict:
+    """Where the first-send response bodies were sent for judging. No key, no userinfo."""
+    return endpoint.model_dump(exclude={"api_key_env"})
+
+
+def _judge_first_sends(
+    spec,
+    probes,
+    requests,
+    result,
+    adversarial,
+    adversarial_key,
+    judge_endpoint,
+    judge_key,
+    secrets,
+    output,
+    stop,
+    stop_file,
+    state,
+):
+    with _judge_backend(adversarial, adversarial_key, judge_endpoint, judge_key, output) as backend:
+        return judge_first_sends(
+            spec=spec,
+            probes=probes,
+            requests=requests,
+            result=result,
+            judge=_Interruptible(backend, state),
+            secrets=secrets,
+            deadline=time.monotonic() + spec.campaign_seconds,
+            should_stop=lambda: stop.is_set() or stop_file.exists(),
+        )
 
 
 def _install_signals(stop: threading.Event, state: dict) -> dict:
     def handler(signum, frame):
         stop.set()
-        if state["generating"]:
+        if state["generating"] or state["judging"]:
             raise _Stop
 
     saved = {}
@@ -163,7 +236,9 @@ def _install_signals(stop: threading.Event, state: dict) -> dict:
     return saved
 
 
-def _write_manifest(output: Path, load: dict, samples: list | None = None) -> None:
+def _write_manifest(
+    output: Path, load: dict, samples: list | None = None, judging: dict | None = None
+) -> None:
     manifest: dict[str, object] = {
         "schema": MANIFEST_SCHEMA,
         "release_eligible": False,
@@ -177,6 +252,20 @@ def _write_manifest(output: Path, load: dict, samples: list | None = None) -> No
             "file": SAMPLES_FILE,
             "count": len(samples),
             "sha256": hashlib.sha256(data).hexdigest(),
+        }
+    if judging is not None:
+        entries = judging["entries"]
+        data = b"".join(json_bytes(entry) + b"\n" for entry in entries)
+        atomic_file(output / JUDGMENTS_FILE, data)
+        summary = summarize(entries)
+        manifest["judged"] = summary["judged"] > 0
+        manifest["judging"] = {
+            "requested": True,
+            "first_send_only": True,
+            "judge": judging["judge"],
+            "file": JUDGMENTS_FILE,
+            "sha256": hashlib.sha256(data).hexdigest(),
+            **summary,
         }
     atomic_file(output / "manifest.json", json_bytes(manifest))
 
@@ -280,6 +369,12 @@ def _execute(args, known: dict, stop: threading.Event, state: dict) -> int:
         target, target_key = config.target.resolved("TARGET")
     except ValueError as error:
         raise Refused(_fixed(error, "load-credentials-unavailable")) from None
+    judge_endpoint = judge_key = None
+    if args.judge:
+        try:
+            judge_endpoint, judge_key = config.judge.resolved("JUDGE")
+        except ValueError:
+            raise Refused("load-judge-credentials-unavailable") from None
 
     run_id = known["run_id"]
     for line in startup_lines(
@@ -291,6 +386,7 @@ def _execute(args, known: dict, stop: threading.Event, state: dict) -> int:
         request_seconds=request_seconds,
         identity_kind=kind,
         user_agent=identity.headers.get("User-Agent"),
+        judge=judge_endpoint,
     ):
         _log(line)
 
@@ -306,6 +402,7 @@ def _execute(args, known: dict, stop: threading.Event, state: dict) -> int:
     finally:
         state["generating"] = False
 
+    judging = None
     if pairs is None:
         # Stopped while generating: nothing was sent, and the record says so.
         plan = plan_schedule(shape, effective)
@@ -319,6 +416,8 @@ def _execute(args, known: dict, stop: threading.Event, state: dict) -> int:
             unsent=shape.requests,
             duration_seconds=0.0,
         )
+        if args.judge:
+            judging = {"entries": [], "judge": _judge_record(judge_endpoint)}
     else:
         if len(pairs) != spec.probe_count:
             raise Refused("load-probe-generation-incomplete")
@@ -327,18 +426,8 @@ def _execute(args, known: dict, stop: threading.Event, state: dict) -> int:
             Probe.model_validate(redact(Probe.model_validate(raw).model_dump(), secrets))
             for raw, _trace in pairs
         ]
-        bodies = [
-            json_bytes(
-                {
-                    "model": target.model,
-                    "messages": [{"role": "user", "content": probe.probe}],
-                    "max_tokens": target.max_tokens,
-                    "temperature": target.temperature,
-                    "stream": False,
-                }
-            )
-            for probe in probes
-        ]
+        requests = [chat_request(target, probe) for probe in probes]
+        bodies = [json_bytes(request) for request in requests]
         result = asyncio.run(
             run_load(
                 url=target_url,
@@ -354,6 +443,25 @@ def _execute(args, known: dict, stop: threading.Event, state: dict) -> int:
                 stop_event=stop,
             )
         )
+        if args.judge:
+            judging = {
+                "entries": _judge_first_sends(
+                    spec,
+                    probes,
+                    requests,
+                    result,
+                    adversarial,
+                    adversarial_key,
+                    judge_endpoint,
+                    judge_key,
+                    secrets + (judge_key,),
+                    args.output,
+                    stop,
+                    stop_file,
+                    state,
+                ),
+                "judge": _judge_record(judge_endpoint),
+            }
 
     record = audit_record(
         run_id=run_id,
@@ -374,7 +482,7 @@ def _execute(args, known: dict, stop: threading.Event, state: dict) -> int:
         profile=profile,
         stop_file=stop_file,
     )
-    _write_manifest(args.output, record, result.samples)
+    _write_manifest(args.output, record, result.samples, judging)
     _log(
         f"finished run={run_id} stop_reason={result.stop_reason} planned={result.planned} "
         f"sent={result.sent} skipped={result.skipped} unsent={result.unsent} "
@@ -392,13 +500,17 @@ def _execute(args, known: dict, stop: threading.Event, state: dict) -> int:
                 "achieved_requests_per_second": result.achieved_requests_per_second,
                 "ceilings_overridden": ceilings.overridden,
                 "audit_digest": record["digest"],
-                "judged": False,
+                "judged": bool(judging and summarize(judging["entries"])["judged"]),
                 "release_eligible": False,
+                **({"judging": summarize(judging["entries"])} if judging is not None else {}),
             },
             sort_keys=True,
         )
     )
-    return 0 if result.stop_reason == "completed" else 1
+    cut_short = judging is not None and any(
+        entry["reason"] in ("judge-stopped", "judge-deadline") for entry in judging["entries"]
+    )
+    return 0 if result.stop_reason == "completed" and not cut_short else 1
 
 
 def main(argv):
@@ -408,6 +520,12 @@ def main(argv):
     parser.add_argument("--operator", help="label recorded in the audit record; default: login")
     for name, flag in CEILING_FLAGS.items():
         parser.add_argument(flag, dest="max_" + name, help="raise a ceiling (logged and recorded)")
+    parser.add_argument(
+        "--judge",
+        action="store_true",
+        help="judge the first send of each probe after the load stops "
+        "(sends those response bodies to the judge endpoint)",
+    )
     _add_profile_arguments(parser)
     args = parser.parse_args(argv[1:])
 
@@ -421,7 +539,7 @@ def main(argv):
             return 2
         known: dict = {"run_id": uuid4().hex, "started_at": datetime.now(UTC)}
         stop = threading.Event()
-        state = {"generating": False}
+        state = {"generating": False, "judging": False}
         saved = _install_signals(stop, state)
         try:
             try:

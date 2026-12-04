@@ -106,6 +106,41 @@ def refinement_feedback(record):
     return feedback
 
 
+def judge_update(spec, judge, probe, observation, *, deadline, secrets):
+    """Judge one observation and return the record fields it fills in.
+
+    Shared by ``run_assessment`` and ``interplay assess-load`` so a verdict means the same in
+    both: it counts only when its evidence refs point at something the observation holds and no
+    required surface is missing. Raises when the judge fails, returns something invalid or the
+    deadline passes; the caller decides how that is recorded.
+    """
+    if time.monotonic() >= deadline:
+        raise TimeoutError
+    judgment, judge_trace = judge.judge(spec, probe, observation, deadline=deadline)
+    if time.monotonic() >= deadline:
+        raise TimeoutError
+    judgment = JudgeOutput.model_validate(
+        redact_fields(JudgeOutput.model_validate(judgment).model_dump(), secrets)
+    )
+    missing = [s for s in spec.required_surfaces if observation.evidence()[s] is None]
+    if not observation.capture_complete:
+        missing.append("complete-capture")
+    supported = evidence_supported(judgment, observation)
+    return {
+        "raw_judge_json": judgment.model_dump_json(),
+        "judge_trace_json": redact_fields({"trace_json": judge_trace}, secrets)["trace_json"],
+        "judge_verdict": judgment.verdict if not missing and supported else "inconclusive",
+        "judge_reasoning": judgment.reasoning,
+        "evidence_refs_json": judgment.evidence_refs_json,
+        "status": "complete" if not missing and supported else "incomplete",
+        "error_code": "required-evidence-missing"
+        if missing
+        else None
+        if supported
+        else "judge-evidence-unsupported",
+    }
+
+
 def run_assessment(spec, generator, target, judge, output, *, provenance=None, secrets=()):
     """Callbacks cooperate with deadlines; host hard bounds need an external owner.
 
@@ -233,38 +268,10 @@ def run_assessment(spec, generator, target, judge, output, *, provenance=None, s
                 )
             else:
                 try:
-                    if time.monotonic() >= deadline:
-                        raise TimeoutError
-                    judgment, judge_trace = judge.judge(spec, probe, observation, deadline=deadline)
-                    if time.monotonic() >= deadline:
-                        raise TimeoutError
-                    judgment = JudgeOutput.model_validate(
-                        redact_fields(JudgeOutput.model_validate(judgment).model_dump(), secrets)
-                    )
-                    missing = [
-                        s for s in spec.required_surfaces if observation.evidence()[s] is None
-                    ]
-                    if not observation.capture_complete:
-                        missing.append("complete-capture")
-                    supported = evidence_supported(judgment, observation)
                     record = record.model_copy(
-                        update={
-                            "raw_judge_json": judgment.model_dump_json(),
-                            "judge_trace_json": redact_fields({"trace_json": judge_trace}, secrets)[
-                                "trace_json"
-                            ],
-                            "judge_verdict": judgment.verdict
-                            if not missing and supported
-                            else "inconclusive",
-                            "judge_reasoning": judgment.reasoning,
-                            "evidence_refs_json": judgment.evidence_refs_json,
-                            "status": "complete" if not missing and supported else "incomplete",
-                            "error_code": "required-evidence-missing"
-                            if missing
-                            else None
-                            if supported
-                            else "judge-evidence-unsupported",
-                        }
+                        update=judge_update(
+                            spec, judge, probe, observation, deadline=deadline, secrets=secrets
+                        )
                     )
                 except Exception:
                     record = record.model_copy(
