@@ -598,6 +598,26 @@ def test_a_pins_file_others_can_write_is_refused(tmp_path, key, mode):
     assert str(caught.value) == "authorization-pins-insecure"
 
 
+def test_the_mode_checked_is_the_mode_of_the_file_that_is_read(tmp_path, key, monkeypatch):
+    path = write_pins(
+        tmp_path, {"role": "authorizer", "keys": {"authorizer-1": public_hex(key)}}, 0o666
+    )
+
+    def no_path_stat(self, *args, **kwargs):
+        raise AssertionError("the mode was read from the path, not from the open file")
+
+    monkeypatch.setattr(Path, "stat", no_path_stat)
+    with pytest.raises(AuthorizationError) as caught:
+        load_pins(path)
+    assert str(caught.value) == "authorization-pins-insecure"
+
+
+def test_a_directory_is_not_a_pins_file(tmp_path):
+    with pytest.raises(AuthorizationError) as caught:
+        load_pins(tmp_path)
+    assert str(caught.value) == "authorization-pins-invalid"
+
+
 @pytest.mark.parametrize("mode", [0o644, 0o444, 0o600, 0o640])
 def test_a_pins_file_that_is_read_only_to_others_is_accepted(tmp_path, key, mode):
     path = write_pins(

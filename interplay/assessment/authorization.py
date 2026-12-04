@@ -27,6 +27,7 @@ agreed, and it cannot stop a person who holds the key or one who edits this code
 
 import hashlib
 import json
+import os
 import re
 import stat
 from collections.abc import Mapping
@@ -218,12 +219,14 @@ def load_pins(path: Path) -> dict[str, Ed25519PublicKey]:
     """
     pins_path = Path(path)
     try:
-        mode = pins_path.stat().st_mode
-        data = read_bounded(pins_path, MAX_PINS_BYTES)
+        # Check the mode of the file that is read, not of its path, so nothing can be swapped
+        # between the check and the read.
+        with pins_path.open("rb") as handle:
+            if os.fstat(handle.fileno()).st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+                raise AuthorizationError("authorization-pins-insecure")
+            data = handle.read(MAX_PINS_BYTES + 1)
     except OSError:
         raise AuthorizationError("authorization-pins-invalid") from None
-    if mode & (stat.S_IWGRP | stat.S_IWOTH):
-        raise AuthorizationError("authorization-pins-insecure")
     if len(data) > MAX_PINS_BYTES:
         raise AuthorizationError("authorization-pins-invalid")
     try:
