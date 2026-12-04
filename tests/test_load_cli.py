@@ -278,15 +278,17 @@ def test_a_command_line_override_beats_the_environment_and_is_recorded(
 
 
 def test_raising_a_ceiling_explicitly_allows_a_larger_run_and_records_it(run, tmp_path, generated):
+    # Only a little above the defaults (100 requests, 8 per second): the point is the override,
+    # and a slow CI machine must not trip the breaker's latency rule.
     with FakeTarget() as target:
         config = write_campaign(
             tmp_path,
             target,
             load={
                 "max_concurrency": 4,
-                "max_requests_per_second": 400,
-                "max_requests": 130,
-                "shape": {"requests": 120, "concurrency": 4, "requests_per_second": 400},
+                "max_requests_per_second": 40,
+                "max_requests": 110,
+                "shape": {"requests": 105, "concurrency": 4, "requests_per_second": 40},
             },
         )
         refused = run(config)
@@ -296,9 +298,9 @@ def test_raising_a_ceiling_explicitly_allows_a_larger_run_and_records_it(run, tm
         )
         assert len(target.requests) == 0
         code, summary, _, manifest, _ = run(
-            config, "--max-requests", "130", "--max-requests-per-second", "400"
+            config, "--max-requests", "110", "--max-requests-per-second", "40"
         )
-        assert code == 0 and summary["sent"] == 120 and len(target.requests) == 120
+        assert code == 0 and summary["sent"] == 105 and len(target.requests) == 105
     names = {o["ceiling"] for o in manifest["load"]["invocation"]["ceiling_overrides"]}
     assert names == {"requests", "requests_per_second"}
 
