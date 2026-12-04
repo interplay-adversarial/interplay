@@ -24,7 +24,7 @@ What it guarantees:
 * **Run metadata on every request.** ``X-Interplay-Run`` is set last and replaces any identity
   header with the same name.
 
-What it does not do: judge anything, write files, read a campaign file, or say anything about
+What it does not do: judge anything (``load_judging`` does, afterwards), write files, read a campaign file, or say anything about
 whether a defender noticed. Times are the client's clock only.
 """
 
@@ -838,6 +838,7 @@ def startup_lines(
     request_seconds: float,
     identity_kind: str,
     user_agent: str | None,
+    judge=None,
 ) -> list[str]:
     """The lines ``interplay assess-load`` writes to standard error before the first send.
 
@@ -868,6 +869,12 @@ def startup_lines(
         lines.append(
             f"override ceiling={item.ceiling} source={item.source} name={item.name} "
             f"default={item.default:g} effective={item.effective:g}"
+        )
+    if judge is not None:
+        lines.append(
+            f"judging first_send_only=true model={json.dumps(judge.model)} "
+            f"endpoint={json.dumps(describe_target(judge.base_url)['host'])} "
+            "note=first-send-response-bodies-go-to-this-endpoint"
         )
     effective = ceilings.effective
     lines.append(
