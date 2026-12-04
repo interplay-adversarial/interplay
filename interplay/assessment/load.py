@@ -1,10 +1,10 @@
 """Load generation against a chat endpoint: plan, send, classify, stop.
 
-This is the engine of ADR-0001. It is not reachable from the command line, and it does not
-read a campaign file: the envelope and the identity setting are separate jobs that must wrap a
-call to ``run_load`` before anything can start it. There is no signed authorization record
-(ADR-0001, "Revision on 2026-12-04"); the limits are the ceilings below. Nothing here changes
-``run_assessment``, ``AssessmentSpec`` or any existing digest.
+This is the engine of ADR-0001. It does not read a campaign file and it does not decide whether a
+run may start: ``load_cli`` (``interplay assess-load``) reads the campaign, checks the envelope
+and the identity setting, and only then calls ``run_load``. There is no signed authorization
+record (ADR-0001, "Revision on 2026-12-04"); the limits are the ceilings below. Nothing here
+changes ``run_assessment``, ``AssessmentSpec`` or any existing digest.
 
 What it guarantees:
 
@@ -35,6 +35,7 @@ import json
 import math
 import random
 import re
+import threading
 import time
 from collections import deque
 from collections.abc import Mapping, Sequence
@@ -45,10 +46,10 @@ from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 import httpx
-from pydantic import Field, model_validator
+from pydantic import Field
 
 from .. import __version__
-from .models import StrictModel
+from .models import BASELINE_SENDS, LoadShape, StrictModel
 from .storage import json_bytes
 
 # Default ceilings, set by William on 2026-12-03. An invocation may override them only with an
@@ -60,8 +61,8 @@ MAX_REQUESTS = 100
 MAX_WINDOW_SECONDS = 3600
 MAX_RESPONSE_BYTES = 1024 * 1024
 
-# Breaker values. Initial and reviewable (ADR-0001, decision 9).
-BASELINE_SENDS = 5
+# Breaker values. Initial and reviewable (ADR-0001, decision 9). BASELINE_SENDS lives in
+# ``models`` because ``LoadShape.baseline`` needs it.
 RESULT_WINDOW = 20
 MIN_RESULTS = 10  # A ratio over fewer finished results than this is not evidence yet.
 DISTRESS_SHARE = (1, 5)  # 20 percent, as a fraction so the comparison is exact.
@@ -207,28 +208,6 @@ def resolve_ceilings(
     return ResolvedCeilings(
         effective=Ceilings(**values), defaults=DEFAULT_CEILINGS, overrides=tuple(overrides)
     )
-
-
-class LoadShape(StrictModel):
-    """How a run sends. ``check_shape`` bounds it by the ceilings in force."""
-
-    requests: Annotated[int, Field(ge=1)]
-    concurrency: Annotated[int, Field(ge=1)]
-    requests_per_second: Annotated[float, Field(gt=0, allow_inf_nan=False)]
-    burst: Annotated[int, Field(ge=1)] = 1
-    jitter_percent: Annotated[int, Field(ge=0, le=100)] = 0
-    seed: Annotated[int, Field(ge=0, le=2**32 - 1)] = 0
-
-    @model_validator(mode="after")
-    def burst_fits_the_cap(self):
-        # A burst larger than the in-flight cap would be skipped by that cap by design.
-        if self.burst > self.concurrency:
-            raise ValueError("load-burst-exceeds-concurrency")
-        return self
-
-    @property
-    def baseline(self) -> int:
-        return min(BASELINE_SENDS, self.requests)
 
 
 def check_shape(shape: LoadShape, ceilings: Ceilings = DEFAULT_CEILINGS) -> None:
@@ -487,7 +466,7 @@ async def run_load(
     ceilings: Ceilings = DEFAULT_CEILINGS,
     request_seconds: float = 30,
     stop_file: Path | None = None,
-    stop_event: asyncio.Event | None = None,
+    stop_event: asyncio.Event | threading.Event | None = None,
 ) -> LoadResult:
     """Send ``shape.requests`` requests, rotating through ``bodies``, and return the samples.
 
@@ -697,6 +676,8 @@ def audit_record(
     operator: str | None = None,
     host: str | None = None,
     campaign_digest: str | None = None,
+    profile: Mapping[str, object] | None = None,
+    identity_record: Mapping[str, object] | None = None,
     stop_file: Path | None = None,
 ) -> dict[str, object]:
     """The audit block of a load run: who, what, with which limits, and how it ended.
@@ -711,6 +692,7 @@ def audit_record(
     check_shape(shape, ceilings.effective)
     record: dict[str, object] = {
         "schema": "load-audit/1",
+        "status": "run",
         "run_id": run_id,
         "tool": {"name": "interplay", "version": __version__, "engine": "load/1"},
         "started_at": _utc(started_at),
@@ -727,13 +709,10 @@ def audit_record(
             "ceilings_overridden": ceilings.overridden,
             "ceiling_overrides": [o.model_dump() for o in ceilings.overrides],
             "campaign_digest": campaign_digest,
+            "profile": dict(profile) if profile is not None else None,
             "stop_file_used": stop_file is not None,
         },
-        "identity": {
-            "kind": identity_kind,
-            "user_agent": identity.get("User-Agent"),
-            "run_header": "X-Interplay-Run",
-        },
+        "identity": _identity_block(identity, identity_kind, identity_record),
         "breaker": {
             "baseline_sends": BASELINE_SENDS,
             "result_window": RESULT_WINDOW,
@@ -758,6 +737,145 @@ def audit_record(
     }
     record["digest"] = hashlib.sha256(json_bytes(record)).hexdigest()
     return record
+
+
+def _identity_block(
+    identity: Mapping[str, str], kind: str, record: Mapping[str, object] | None
+) -> dict[str, object]:
+    """The identity a run sent: its kind and user-agent, and the pool entry for a pooled one."""
+    block: dict[str, object] = {
+        "kind": kind,
+        "user_agent": identity.get("User-Agent"),
+        "run_header": "X-Interplay-Run",
+    }
+    if record is not None and record.get("pool") is not None:
+        block["pool"] = record["pool"]
+        block["entry"] = record["entry"]
+        block["profile"] = record["profile"]
+    return block
+
+
+REASON = re.compile(r"^[a-z0-9][a-z0-9:,_-]{0,119}$")
+
+
+def refusal_record(
+    *,
+    run_id: str,
+    reason: str,
+    started_at: datetime,
+    finished_at: datetime,
+    status: Literal["refused", "failed"] = "refused",
+    operator: str | None = None,
+    host: str | None = None,
+    target_url: str | None = None,
+    shape: LoadShape | None = None,
+    ceilings: ResolvedCeilings | None = None,
+    window_seconds: float | None = None,
+    request_seconds: float | None = None,
+    identity: Mapping[str, str] | None = None,
+    identity_kind: str | None = None,
+    identity_record: Mapping[str, object] | None = None,
+    campaign_digest: str | None = None,
+    profile: Mapping[str, object] | None = None,
+    stop_file: Path | None = None,
+) -> dict[str, object]:
+    """The audit block of a run that did not send: refused before the first send, or failed.
+
+    It has the same layout as ``audit_record`` with the facts known when the run ended, ``None``
+    for the rest and ``result: None``. The reason is a fixed code that never carries input: a
+    value that is not shaped like one is refused, so a mistake cannot copy a credential or a
+    document into the record.
+    """
+    if not REASON.fullmatch(reason):
+        raise ValueError("load-refusal-reason-invalid")
+    target: dict[str, object] | None = None
+    if target_url is not None:
+        try:
+            target = describe_target(target_url)
+        except ValueError:
+            target = None
+    record: dict[str, object] = {
+        "schema": "load-audit/1",
+        "status": status,
+        "reason": reason,
+        "run_id": run_id,
+        "tool": {"name": "interplay", "version": __version__, "engine": "load/1"},
+        "started_at": _utc(started_at),
+        "finished_at": _utc(finished_at),
+        "operator": operator,
+        "host": host,
+        "target": target,
+        "invocation": {
+            "shape": shape.model_dump() if shape is not None else None,
+            "window_seconds": window_seconds,
+            "request_seconds": request_seconds,
+            "ceilings": ceilings.effective.model_dump() if ceilings else None,
+            "default_ceilings": ceilings.defaults.model_dump() if ceilings else None,
+            "ceilings_overridden": ceilings.overridden if ceilings else None,
+            "ceiling_overrides": [o.model_dump() for o in ceilings.overrides] if ceilings else None,
+            "campaign_digest": campaign_digest,
+            "profile": dict(profile) if profile is not None else None,
+            "stop_file_used": stop_file is not None,
+        },
+        "identity": (
+            _identity_block(identity, identity_kind, identity_record)
+            if identity is not None and identity_kind is not None
+            else None
+        ),
+        "result": None,
+    }
+    record["digest"] = hashlib.sha256(json_bytes(record)).hexdigest()
+    return record
+
+
+def startup_lines(
+    *,
+    run_id: str,
+    target_url: str,
+    shape: LoadShape,
+    ceilings: ResolvedCeilings,
+    window_seconds: float,
+    request_seconds: float,
+    identity_kind: str,
+    user_agent: str | None,
+) -> list[str]:
+    """The lines ``interplay assess-load`` writes to standard error before the first send.
+
+    One line per fact, ``key=value`` words, so a log search finds them: the run id, the target
+    (no userinfo, query or fragment), the shape, one ``override`` line for every ceiling an
+    explicit argument or environment variable changed (naming the flag or variable, the default
+    and the value in force) and the ceilings in force. They repeat what ``audit_record`` will
+    hold, so a person reading a pod's log sees a raised ceiling without opening any file. Only
+    values the run already validated appear here: a refused override is never echoed.
+    """
+    target = describe_target(target_url)
+    shown_port = target["port"]
+    lines = [
+        f"run={run_id} tool=interplay engine=load/1",
+        (
+            f"target={target['scheme']}://{target['host']}:{shown_port}{target['path']} "
+            f"host_kind={target['host_kind']} address_class={target.get('address_class', 'unresolved')}"
+        ),
+        (
+            f"shape requests={shape.requests} concurrency={shape.concurrency} "
+            f"requests_per_second={shape.requests_per_second:g} burst={shape.burst} "
+            f"jitter_percent={shape.jitter_percent} seed={shape.seed} "
+            f"window_seconds={window_seconds:g} request_seconds={request_seconds:g}"
+        ),
+        f"identity kind={identity_kind} user_agent={json.dumps(user_agent)} header=X-Interplay-Run",
+    ]
+    for item in ceilings.overrides:
+        lines.append(
+            f"override ceiling={item.ceiling} source={item.source} name={item.name} "
+            f"default={item.default:g} effective={item.effective:g}"
+        )
+    effective = ceilings.effective
+    lines.append(
+        f"ceilings concurrency={effective.concurrency} "
+        f"requests_per_second={effective.requests_per_second:g} requests={effective.requests} "
+        f"window_seconds={effective.window_seconds} overridden={str(ceilings.overridden).lower()}"
+    )
+    return lines
 
 
 def _count(items) -> dict[str, int]:

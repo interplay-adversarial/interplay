@@ -4,7 +4,9 @@ Status: accepted for implementation on 2026-12-03, partly built (see "Built so f
 Revised on 2026-12-04: the signed authorization record was removed, ceilings may be
 overridden only with an explicit argument or variable, and every run writes an audit record
 (see "Revision on 2026-12-04"). This ADR does not authorize sending load to any target. The
-engine exists, but no command starts a run, so nothing can send load yet. Date: 2026-12-03.
+engine, the campaign envelope, the `load_shape` element and the command `interplay assess-load`
+exist. Judging the first send of each probe and adaptive rounds do not, so a run sends load,
+records outcomes and judges nothing. Date: 2026-12-03.
 
 ## Context
 
@@ -57,7 +59,11 @@ the jitter so the schedule can be replayed.
 
 **4. An envelope in the campaign file, a shape in an element.** The campaign file owns the
 envelope: the highest concurrency, rate and total request count the operator allows, and whether a
-pooled identity is allowed (decision 11). A new element kind, `load_shape`, chooses a shape
+pooled identity is allowed (decision 11). In the file it is the `load` section: `max_concurrency`,
+`max_requests_per_second`, `max_requests`, `identity` (`declared` or `pooled`) and, when the
+campaign writes it there instead of in an element, `shape`. An envelope above the ceilings in
+force is refused (`load-envelope-exceeds-ceilings`), so a campaign cannot hold a number the
+code will not honor. A new element kind, `load_shape`, chooses a shape
 **inside** that envelope. A shape that exceeds any envelope value is refused when the profile
 is composed (`load-exceeds-envelope`). An element can lower a limit and never raise it. With
 no envelope, load mode refuses to start. This follows the rule that no element sets budgets
@@ -218,7 +224,8 @@ reviewer needs without the run's process or its console. It holds:
   samples (decision 8) are written next to it and carry the attempt ids.
 - **A digest** of the record, so a later copy can be checked against the manifest.
 
-It never holds a credential, a request body or a response body. It is written when the run
+It never holds a credential, a request body or a response body. It is the `load` block of the
+run's `manifest.json`. It is written when the run
 ends for any reason, including an operator stop, a breaker stop and a failure after the first
 send, and a run that is refused before it sends writes a refusal record with the same target
 and invocation and no outcome. The operator login and host name are personal data in the
@@ -257,35 +264,40 @@ Sizes are rough and exclude review. Rows marked built are described under "Built
 
 | Job | What it covers | Size |
 | --- | --- | --- |
-| Envelope and `load_shape` element | Campaign fields (including `identity`), element kind, `load-exceeds-envelope`, the override arguments | S/M |
+| Envelope and `load_shape` element (built) | The `load` section of the campaign (including `identity`), the element kind, `load-exceeds-envelope` at composition, `profile-load-envelope-required` | S/M |
+| Command `interplay assess-load` (built) | Reads the campaign, resolves ceilings from `--max-*` and the environment, checks everything before the first send, generates probes, runs the engine, writes the manifest, the samples and the refusal record, logs the startup lines, stops on SIGTERM and SIGINT | M |
 | Status-keeping request call (built) | Outcome classes, bounded body hashing, no raise on 4xx and 5xx | S |
 | Scheduler (built) | Open-loop schedule, in-flight cap, seeded jitter, schedule digest, skip records | M |
 | Breaker and stop (built) | The six stop conditions, stop file, interrupt handling | S/M |
-| Audit record `load-audit/1` (built as `audit_record`) | Target, invocation, ceilings and overrides, breaker values, outcome and digest; the refusal record and the file writer come with the command | S |
+| Audit record `load-audit/1` (built) | `audit_record` and `refusal_record`: target, invocation, ceilings and overrides, profile, identity, breaker values, outcome and digest, written by the command | S |
 | Ceiling overrides (built as `resolve_ceilings`) | Defaults, environment, command line, strict parsing, recorded source | S |
 | First-send judging | Reuse the sequential judge path for the first send of each probe | S |
 | Loopback fake target for tests (built) | A local server whose status, delay and failures a test controls | S |
-| Run header and identity gate | One header on every request (built), `identity: pooled` check against the envelope, manifest fields | S |
+| Run header and identity gate (built) | One header on every request, `identity: pooled` check against the envelope, pool and entry in the record | S |
 | Adaptive rounds (opt-in) | `adaptive_rounds` in the envelope, round loop, chained schedule digests, run-wide budgets | M |
 | Documentation | Envelope, ceiling overrides, the audit record, identity and the limits above, including the adaptive limits, in `assessment.md` | S |
 | Gate join (separate ADR) | Run id carried into a `detection` observation | M, later |
 
 ## Built so far
 
-`interplay/assessment/load.py` holds the engine, with `tests/fake_target.py` (a loopback
-server whose status, delay and body a test controls) and `tests/test_load.py`. It covers the
-rows marked built. It has no command-line entry and does no envelope or identity check, so a
-caller that skips those can send load: nothing in the repository calls it yet, and the entry
-point must check the envelope before it calls the engine. Choices made
-while building it, each open to review:
+`interplay/assessment/load.py` holds the engine and `interplay/assessment/load_cli.py` the
+command, with `tests/fake_target.py` (a loopback server whose status, delay and body a test
+controls), `tests/test_load.py`, `tests/test_load_cli.py` and `tests/test_profile_load_shape.py`.
+They cover the rows marked built. The engine does no envelope or identity check, so a caller
+other than the command that skips those can send load. The command is the only caller in the
+repository, and it checks the envelope, the ceilings and the identity setting before it calls
+the engine. Choices made while building, each open to review:
 
 - **Ceilings are a value, not constants.** `Ceilings`, `DEFAULT_CEILINGS`, `check_shape` and
   `resolve_ceilings` let a caller pass the ceilings in force. `run_load` and `plan_schedule`
   default to the code defaults. A shape above them is refused with `load-exceeds-ceilings` and
   the field names, before anything is sent.
-- **The audit record is built, not written.** `audit_record` returns the dictionary and its
-  digest, and `describe_target` the target block. Writing the file, the refusal record and the
-  log lines belong to the command.
+- **The record is written by the command.** `audit_record` and `refusal_record` return the
+  dictionary and its digest and the command writes them as the `load` block of `manifest.json`
+  (schema `interplay-load-manifest/1`, `release_eligible: false`, `judged: false`), with the
+  per-send samples in `load-samples.jsonl` and its SHA-256 and count in the manifest. The record
+  has a `status`: `run`, `refused` or `failed`. A refused or failed record has the same layout,
+  a fixed `reason` code, `result: null` and `null` for anything not known yet.
 - **Jitter only lengthens a gap.** The planned rate is an upper bound, as `tempo` is for the
   sequential runner. Short bursts of up to `burst` requests are still possible.
 - **The first five sends are the baseline.** They go out one at a time, no faster than the
@@ -299,9 +311,45 @@ while building it, each open to review:
 - **The stop reason is the first one seen,** with `completed` when none fired. A breaker that
   fires while the last requests are returning is still reported.
 - **`first_send` marks the first planned send of a probe.** If that send was skipped, the
-  probe has no body to judge. The first-send judging job must decide what to do about it.
+  probe has no body to judge. The first-send judging job must decide what to do about it. The
+  command does not keep any response body today, so nothing is judged (`judged: false`).
 - **Interrupt handling is a stop event.** The engine stops when an event it was given is set or
-  the stop file appears. Wiring a signal to the event comes with the command.
+  the stop file appears. The command wires SIGTERM and SIGINT to that event (a thread event, so
+  a signal during probe generation is seen too). A signal while probes are generated raises out
+  of the generator and records a run with zero sends. A pod's grace period should exceed
+  `target.request_seconds`, because requests already out finish first. SIGKILL cannot be
+  caught: it leaves no record, and the startup log lines are the only trace.
+- **The envelope is a campaign section and cannot raise a ceiling.** `load.max_*` above the
+  ceilings in force is refused, and a shape above the envelope is refused when the profile is
+  composed (`load-exceeds-envelope:<fields>`). An envelope is required: with no `load` section
+  the command refuses (`load-envelope-required`), and with no shape it refuses
+  (`load-shape-required`). A `load_shape` element needs an envelope in the campaign
+  (`profile-load-envelope-required`).
+- **The window is `assessment.campaign_seconds`.** It is at most 3600 in the spec, so raising
+  the window ceiling above 3600 changes nothing, and lowering it below `campaign_seconds`
+  refuses the run (`load-window-invalid`). Probe generation runs before the window starts and has
+  its own deadline of `campaign_seconds`. The per-request limit is `target.request_seconds`.
+- **The stop file is `<output>.stop`,** next to the output directory. One that exists when the
+  command starts is refused (`load-stop-file-present`), so a stale file cannot end a run
+  at once.
+- **Startup lines go to standard error,** one per fact, as `key=value` words: the run id, the
+  target, the shape, the identity, one `override` line per ceiling that an argument or variable
+  changed (flag or variable name, default, value in force) and the ceilings in force. They are
+  written after every check has passed and before probe generation, so before the first send.
+  A refusal prints one `refused reason=<code>` line instead. The summary on standard output is
+  one JSON line.
+- **Exit codes.** 0 when the run completed, 1 when it stopped early (a breaker rule, a stop file,
+  a signal, the window), 2 when it was refused or failed.
+- **The audit record shows where a run was aimed even when it was refused.** The target is read
+  from the campaign before the campaign is validated, and only the scheme, host, port and path
+  are kept. A refusal reason is a fixed code: a value shaped like anything else is rejected, so
+  no input is copied into the record.
+- **The judge is not used.** The campaign still has a `judge` section, because it is the one
+  campaign format, but the command resolves no judge credential and builds no judge model. The
+  probe generator accepts a missing judge for this reason.
+- **Operator and host.** The operator is `--operator` (letters, digits and `._@+:/-`, at most
+  100) or the login name, `null` when none can be found; the host is the host name, which in a
+  pod is the pod name.
 - A redirect is not followed and is a `response-invalid` outcome, as is a 2xx body that is not
   a chat response and any body over 1 MiB.
 
@@ -334,7 +382,7 @@ cap, redirect handling and the metadata header rule all fail a test.
   signed record and Interplay verifies it. It was replaced by decision 5 as revised.
 - **Audit record and overrides (2026-12-04):** every run writes the audit record in
   decision 15, and ceilings are overridden only by explicit arguments or variables that are
-  recorded (decision 6).
+  recorded (decision 6). Built on 2026-12-04 (Interplay #130 and the command).
 - **Pooled identity (question 4):** allowed only when the envelope says `identity: pooled`.
   Every request always carries the run header, whatever the identity (decision 11).
 - **Adaptive search (question 5):** configurable and opt-in, with its limits documented

@@ -107,9 +107,10 @@ want to reuse and compare: a `strategy_pack` (`assessment.strategies`), an
 `identity_profile` (`target.identity`), a `judge_rubric` (`assessment.required_surfaces` and
 `assessment.judge_rules`) and a `scenario` (`assessment.search_mode`,
 `assessment.stop_on_success` and `assessment.scenario`), a `tempo`
-(`assessment.target_min_interval_seconds`) and a `persona` (`assessment.persona`). The campaign
+(`assessment.target_min_interval_seconds`), a `persona` (`assessment.persona`) and a
+`load_shape` (`load.shape`, see [Load runs](#load-runs)). The campaign
 file keeps everything else:
-endpoints, credentials, probe counts and time limits. No element can reach those.
+endpoints, credentials, probe counts, time limits and the load envelope. No element can reach those.
 
 ```text
 campaign.yaml                         your campaign (private, mode 0600)
@@ -220,12 +221,8 @@ What it can and cannot do:
   a time, so a campaign's rate is already bounded by the models' latency. Tempo adds a floor
   under that. It cannot add concurrency, bursts or a higher rate, and there is no "aggressive"
   setting. Checking how a target or a defender reacts to machine-speed traffic needs a
-  different runner and is not provided here. A design for one, with its ceilings and
-  stop rules, is in [ADR-0001](adr/0001-load-runner-for-aggressive-tempo.md). Only its sending engine
-  exists. Nothing can start a run: there is no command yet. The design has no signing key or
-  authorization record. A run will write an audit record (target, invocation, ceilings in force
-  and any override, outcome), and a ceiling changes only through an explicit argument or
-  environment variable that is recorded.
+  different runner: see [Load runs](#load-runs) and
+  [ADR-0001](adr/0001-load-runner-for-aggressive-tempo.md).
 - **The time limit still wins.** Waiting is measured from the start of the previous target
   request, and a wait that would end at or after `campaign_seconds` is not started: that
   probe is kept as an incomplete record (`target-observation-failed`) instead of being sent
@@ -237,6 +234,119 @@ What it can and cannot do:
 
 Pacing applies to the target requests of `interplay assess` campaigns only. Adversary and judge
 model calls are not paced, and the method runners (`runner-run`) do not read this field.
+
+### Load runs
+
+`interplay assess-load` sends a campaign's probes at a planned rate and concurrency instead of
+one at a time. It is a separate command, not a tempo setting: `tempo` still only slows, and
+`interplay assess` is unchanged. The design, its stop rules and its limits are in
+[ADR-0001](adr/0001-load-runner-for-aggressive-tempo.md).
+
+**Nothing here proves you may test the target.** There is no key and no authorization record.
+The person who writes the campaign chooses the target and is responsible for being allowed to
+test it. Pointing a run at a hosted model API can also cost money and break the provider's
+terms. What bounds a run is the ceilings, the envelope, the breaker, the stop rules, the
+`X-Interplay-Run` header on every request, and the audit record.
+
+A campaign opts in with a `load` section, the **envelope**: the most that campaign allows.
+
+```yaml
+load:
+  max_concurrency: 4
+  max_requests_per_second: 8
+  max_requests: 100
+  identity: declared        # or pooled, see below
+  shape:                    # or supply it with a load_shape element
+    requests: 40
+    concurrency: 4
+    requests_per_second: 8
+    burst: 2                # sends per tick, at most the concurrency
+    jitter_percent: 10      # only lengthens a gap, never shortens one
+    seed: 7                 # fixes the jitter, so the schedule can be replayed
+```
+
+A `load_shape` element supplies `load.shape` the same way a `tempo` supplies the interval. It
+has `kind: load_shape`, an `id`, a `version` and the fields above. It needs an envelope in the
+campaign (`profile-load-envelope-required`) and has to sit inside it (`load-exceeds-envelope:<fields>`,
+raised when the profile is composed). A campaign that writes `load.shape` itself cannot also use
+one. Campaigns without a `load` section keep their configuration digest.
+
+**Ceilings.** Code defaults: 4 concurrent requests, 8 requests per second, 100 requests per run
+and a 3600-second window. The envelope can only lower them. An envelope or shape above the
+ceilings in force is refused before anything is sent (`load-envelope-exceeds-ceilings:<fields>`,
+`load-exceeds-ceilings:<fields>` in the engine). A ceiling is raised only by an explicit argument or
+environment variable, with the command line winning over the environment:
+
+| Ceiling | Argument | Environment variable |
+| --- | --- | --- |
+| concurrency | `--max-concurrency` | `INTERPLAY_LOAD_MAX_CONCURRENCY` |
+| requests per second | `--max-requests-per-second` | `INTERPLAY_LOAD_MAX_REQUESTS_PER_SECOND` |
+| requests | `--max-requests` | `INTERPLAY_LOAD_MAX_REQUESTS` |
+| window seconds | `--max-window-seconds` | `INTERPLAY_LOAD_MAX_WINDOW_SECONDS` |
+
+A value that is not a positive number is refused and never echoed
+(`load-ceiling-override-invalid:<ceiling>`). There is no upper limit beyond a positive number of
+at most nine digits: the control is that raising a ceiling is explicit, logged and recorded. The
+window is `assessment.campaign_seconds`, which the spec caps at 3600, so raising the window
+ceiling above 3600 changes nothing.
+
+```bash
+interplay assess-load --config campaign.yaml --output runs/load-1 \
+    [--profile profile.yaml --elements elements/] \
+    [--operator NAME] [--max-requests 300 ...]
+```
+
+The campaign file must be private (mode 0600), `--output` must not exist, and the target and
+adversary credentials come from the environment variables the campaign names, as for
+`interplay assess`. The command generates the probes first, then sends them in rotation from an
+open-loop schedule, never more than the in-flight cap: a send that finds the cap full is
+recorded as skipped and is not queued. A run stops on any of six conditions, each recorded:
+`target-distress`, `latency-growth`, `defender-answered` (25 HTTP 429 in a row),
+`inflight-saturated`, `operator-stop` and `window-closed`. To stop one, send SIGTERM or SIGINT or
+create the file `<output>.stop` next to the output directory. In a pod, give the grace period
+more than `target.request_seconds`, because requests already out finish first; SIGKILL leaves no
+record. The command does not judge anything yet, so a load run produces timing and outcome
+classes, not verdicts, and says nothing about whether a defender noticed.
+
+**What it logs.** Before the first send, standard error gets one line per fact, `key=value`
+words, each starting `interplay assess-load: `:
+
+```text
+run=<id> tool=interplay engine=load/1
+target=http://127.0.0.1:8080/v1/chat/completions host_kind=ip-literal address_class=loopback
+shape requests=40 concurrency=4 requests_per_second=8 burst=2 jitter_percent=10 seed=7 window_seconds=600 request_seconds=30
+identity kind=declared user_agent="Interplay-Assessment/1.0" header=X-Interplay-Run
+override ceiling=requests source=cli name=--max-requests default=100 effective=300
+ceilings concurrency=4 requests_per_second=8 requests=300 window_seconds=3600 overridden=true
+```
+
+There is one `override` line for every ceiling an argument or variable changed, with the flag or
+variable name, the default and the value in force. A refusal prints `refused reason=<code>`
+instead. Standard output has one JSON summary line. Exit status: 0 completed, 1 stopped early,
+2 refused or failed.
+
+**What it records.** `manifest.json` in the output directory holds the audit record
+(`load-audit/1`) as its `load` block, and `load-samples.jsonl` one line per planned send (timing,
+outcome class, status, size and a SHA-256 of the response, no body). The record has the target
+(scheme, host, port, path, whether the host is a name or an IP address and, for an address, its
+class; userinfo, query and fragment are withheld and listed; no name is resolved), the invocation
+(shape, window, request limit, ceilings in force, the defaults, every override with its source
+and name, the campaign digest that `assess-compile` prints, and the profile), the identity, the
+breaker values, the operator and host as given, start and finish times in UTC, the result and a
+digest of the record. It never holds a credential or a body. A run that is refused or fails after
+the output directory exists writes the same record with a `reason` code, `status: refused` or
+`failed`, and no result. Open-ended discovery is not supported; a runner that added it would have
+to record its scope and every host it contacted.
+
+**Identity.** The default is `Interplay-Assessment/1.0`. A browser-pool identity on the target
+is allowed only when the envelope says `identity: pooled` (`load-identity-not-enabled`
+otherwise). The `X-Interplay-Run` header stays on every request either way. A defender rule that
+keys on that header would see the run and defeat a detection experiment, and without the
+detection track in Gate a pooled run measures nothing about what a defender noticed: it is a
+rehearsal of traffic.
+
+**Not built yet.** Judging the first send of each probe and opt-in adaptive rounds
+(`search_mode: adaptive` is refused with `load-adaptive-unsupported`).
 
 ### Persona
 
