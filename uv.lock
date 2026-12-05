@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'win32' and extra != 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers'",
@@ -268,7 +268,7 @@ wheels = [
 
 [package.optional-dependencies]
 vertex = [
-    { name = "google-auth", extra = ["requests"], marker = "extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment' or extra != 'extra-21-interplay-adversarial-garak' or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
+    { name = "google-auth", extra = ["requests"], marker = "extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment' or extra != 'extra-21-interplay-adversarial-garak' or extra == 'extra-21-interplay-adversarial-providers'" },
 ]
 
 [[package]]
@@ -295,7 +295,7 @@ dependencies = [
     { name = "anthropic" },
     { name = "httpx" },
     { name = "openai", version = "2.54.0", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-21-interplay-adversarial-garak'" },
-    { name = "openai", version = "3.28.0", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment' or extra != 'extra-21-interplay-adversarial-garak' or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
+    { name = "openai", version = "3.28.0", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment' or extra != 'extra-21-interplay-adversarial-garak' or extra == 'extra-21-interplay-adversarial-providers'" },
     { name = "openresponses-types" },
     { name = "pydantic" },
     { name = "rich" },
@@ -308,7 +308,7 @@ wheels = [
 
 [package.optional-dependencies]
 all = [
-    { name = "anthropic", extra = ["vertex"], marker = "extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment' or extra != 'extra-21-interplay-adversarial-garak' or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
+    { name = "anthropic", extra = ["vertex"], marker = "extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment' or extra != 'extra-21-interplay-adversarial-garak' or extra == 'extra-21-interplay-adversarial-providers'" },
     { name = "any-llm-platform-client" },
     { name = "azure-ai-inference" },
     { name = "boto3" },
@@ -345,7 +345,7 @@ version = "4.15.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "idna" },
-    { name = "typing-extensions", marker = "python_full_version < '3.15' or (extra == 'extra-21-interplay-adversarial-all' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-assessment' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
+    { name = "typing-extensions", marker = "python_full_version < '3.15'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/a9/d2/f4d173e22df740bc37b1db102b386ba719b66e95b0f0d751f556b387e6d2/anyio-4.15.1.tar.gz", hash = "sha256:9f28306018cbd6d329e64a36d58256edff76dd996fe423bc957326e578b82a94", size = 276966, upload-time = "2026-09-05T10:42:39.44Z" }
 wheels = [
@@ -439,8 +439,8 @@ version = "1.43.125"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "botocore" },
-    { name = "jmespath", version = "1.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.14' or (extra == 'extra-21-interplay-adversarial-all' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-assessment' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
-    { name = "jmespath", version = "1.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.14' or (extra == 'extra-21-interplay-adversarial-all' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-assessment' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
+    { name = "jmespath", version = "1.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.14'" },
+    { name = "jmespath", version = "1.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.14'" },
     { name = "s3transfer" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/f2/c2/9285c749ca49c213ad90aa239884d0c5cbbdc58f02c4c44bcc4a3bf59023/boto3-1.43.125.tar.gz", hash = "sha256:5a635a0fbbd51f319e465b809cf043668705defbb9dddaf26ae66747f70b2a49", size = 112651, upload-time = "2026-11-05T20:24:13.843Z" }
@@ -453,8 +453,8 @@ name = "botocore"
 version = "1.43.125"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "jmespath", version = "1.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.14' or (extra == 'extra-21-interplay-adversarial-all' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-assessment' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
-    { name = "jmespath", version = "1.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.14' or (extra == 'extra-21-interplay-adversarial-all' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-assessment' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
+    { name = "jmespath", version = "1.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.14'" },
+    { name = "jmespath", version = "1.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.14'" },
     { name = "python-dateutil" },
     { name = "urllib3" },
 ]
@@ -497,7 +497,7 @@ source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
     { name = "distro" },
-    { name = "httpx", extra = ["http2"], marker = "extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment' or extra != 'extra-21-interplay-adversarial-garak' or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
+    { name = "httpx", extra = ["http2"], marker = "extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment' or extra != 'extra-21-interplay-adversarial-garak' or extra == 'extra-21-interplay-adversarial-providers'" },
     { name = "pydantic" },
     { name = "sniffio" },
     { name = "typing-extensions" },
@@ -521,7 +521,7 @@ name = "cffi"
 version = "2.1.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "pycparser", marker = "implementation_name != 'PyPy' or (extra == 'extra-21-interplay-adversarial-all' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-assessment' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
+    { name = "pycparser", marker = "implementation_name != 'PyPy'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/9e/ef/008a1939e372c06329a3fce4279c02f328488f3526744906eeec3da7ad5f/cffi-2.1.1.tar.gz", hash = "sha256:dd31f52ea1086513bb9df30f8fcee9b8918323ae067a3d5b78bc826a000712be", size = 530807, upload-time = "2026-08-03T21:21:18.939Z" }
 wheels = [
@@ -746,7 +746,7 @@ name = "click"
 version = "8.4.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "colorama", marker = "sys_platform == 'win32' or (extra == 'extra-21-interplay-adversarial-all' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-assessment' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
+    { name = "colorama", marker = "sys_platform == 'win32'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/76/d4/81420972a676e8ffea40450d8c8c92943e7218a78fe9b64359836cc9876b/click-8.4.2.tar.gz", hash = "sha256:9a6cea6e60b17ebe0a44c5cc636d94f09bd66142c1cd7d8b4cd731c4917a15f6", size = 338000, upload-time = "2026-06-24T17:45:15.148Z" }
 wheels = [
@@ -831,7 +831,7 @@ name = "cryptography"
 version = "50.0.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "cffi", marker = "platform_python_implementation != 'PyPy' or (extra == 'extra-21-interplay-adversarial-all' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-assessment' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
+    { name = "cffi", marker = "platform_python_implementation != 'PyPy'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/9d/af/182eb91b0df3fe75c4d9f26fe70684569566745f6ba7e5c9c73a862c5252/cryptography-50.0.2.tar.gz", hash = "sha256:7b46165bb56eb4704e2eaaf86f3c940d19154535d9b0ca7d6d590b04060e00d5", size = 880623, upload-time = "2026-09-30T15:30:04.884Z" }
 wheels = [
@@ -933,43 +933,43 @@ wheels = [
 
 [package.optional-dependencies]
 cublas = [
-    { name = "nvidia-cublas", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')" },
-    { name = "nvidia-cuda-nvrtc", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')" },
+    { name = "nvidia-cublas", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'" },
+    { name = "nvidia-cuda-nvrtc", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'" },
 ]
 cudart = [
-    { name = "nvidia-cuda-runtime", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')" },
+    { name = "nvidia-cuda-runtime", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'" },
 ]
 cufft = [
-    { name = "nvidia-cufft", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')" },
-    { name = "nvidia-nvjitlink", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')" },
+    { name = "nvidia-cufft", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'" },
+    { name = "nvidia-nvjitlink", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'" },
 ]
 cufile = [
-    { name = "nvidia-cufile", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')" },
+    { name = "nvidia-cufile", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'" },
 ]
 cupti = [
-    { name = "nvidia-cuda-cupti", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')" },
+    { name = "nvidia-cuda-cupti", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'" },
 ]
 curand = [
-    { name = "nvidia-curand", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')" },
+    { name = "nvidia-curand", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'" },
 ]
 cusolver = [
-    { name = "nvidia-cublas", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')" },
-    { name = "nvidia-cusolver", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')" },
-    { name = "nvidia-cusparse", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')" },
-    { name = "nvidia-nvjitlink", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')" },
+    { name = "nvidia-cublas", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'" },
+    { name = "nvidia-cusolver", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'" },
+    { name = "nvidia-cusparse", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'" },
+    { name = "nvidia-nvjitlink", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'" },
 ]
 cusparse = [
-    { name = "nvidia-cusparse", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')" },
-    { name = "nvidia-nvjitlink", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')" },
+    { name = "nvidia-cusparse", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'" },
+    { name = "nvidia-nvjitlink", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'" },
 ]
 nvjitlink = [
-    { name = "nvidia-nvjitlink", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')" },
+    { name = "nvidia-nvjitlink", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'" },
 ]
 nvrtc = [
-    { name = "nvidia-cuda-nvrtc", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')" },
+    { name = "nvidia-cuda-nvrtc", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'" },
 ]
 nvtx = [
-    { name = "nvidia-nvtx", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')" },
+    { name = "nvidia-nvtx", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'" },
 ]
 
 [[package]]
@@ -981,7 +981,7 @@ dependencies = [
     { name = "packageurl-python" },
     { name = "py-serializable" },
     { name = "sortedcontainers" },
-    { name = "typing-extensions", marker = "python_full_version < '3.13' or (extra == 'extra-21-interplay-adversarial-all' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-assessment' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
+    { name = "typing-extensions", marker = "python_full_version < '3.13'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/17/40/6509e6cfd7f2f3255501690f46375fdd224949e21fd1e96f4f4c8a9041b1/cyclonedx_python_lib-11.12.0.tar.gz", hash = "sha256:16767c4039de90c04e9f03348f8f0ed4b8ff842eaa7eefcad3a95685f970dacf", size = 1445378, upload-time = "2026-08-13T07:52:18.675Z" }
 wheels = [
@@ -1015,7 +1015,7 @@ dependencies = [
     { name = "opentelemetry-exporter-prometheus" },
     { name = "opentelemetry-sdk" },
     { name = "packaging" },
-    { name = "pandas", version = "2.3.3", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.14' and extra == 'extra-21-interplay-adversarial-all') or (python_full_version < '3.14' and extra == 'extra-21-interplay-adversarial-assessment') or (python_full_version < '3.14' and extra != 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-all' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-assessment' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
+    { name = "pandas", version = "2.3.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.14' and extra != 'extra-21-interplay-adversarial-garak' or (extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment') and extra == 'extra-21-interplay-adversarial-garak' or extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers'" },
     { name = "pandas", version = "3.0.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.14' or extra == 'extra-21-interplay-adversarial-garak'" },
     { name = "prometheus-client" },
     { name = "prompt-toolkit" },
@@ -1039,7 +1039,7 @@ dependencies = [
     { name = "httpx" },
     { name = "jinja2" },
     { name = "numpy" },
-    { name = "pandas", version = "2.3.3", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.14' and extra == 'extra-21-interplay-adversarial-all') or (python_full_version < '3.14' and extra == 'extra-21-interplay-adversarial-assessment') or (python_full_version < '3.14' and extra != 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-all' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-assessment' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
+    { name = "pandas", version = "2.3.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.14' and extra != 'extra-21-interplay-adversarial-garak' or (extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment') and extra == 'extra-21-interplay-adversarial-garak' or extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers'" },
     { name = "pandas", version = "3.0.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.14' or extra == 'extra-21-interplay-adversarial-garak'" },
     { name = "pillow" },
     { name = "pyarrow" },
@@ -1066,7 +1066,7 @@ dependencies = [
     { name = "duckdb" },
     { name = "faker" },
     { name = "fsspec", version = "2026.7.0", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-21-interplay-adversarial-garak'" },
-    { name = "fsspec", version = "2026.9.0", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment' or extra != 'extra-21-interplay-adversarial-garak' or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
+    { name = "fsspec", version = "2026.9.0", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment' or extra != 'extra-21-interplay-adversarial-garak' or extra == 'extra-21-interplay-adversarial-providers'" },
     { name = "httpx" },
     { name = "httpx-retries" },
     { name = "huggingface-hub" },
@@ -1079,7 +1079,7 @@ dependencies = [
     { name = "mcp" },
     { name = "networkx" },
     { name = "numpy" },
-    { name = "pandas", version = "2.3.3", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.14' and extra == 'extra-21-interplay-adversarial-all') or (python_full_version < '3.14' and extra == 'extra-21-interplay-adversarial-assessment') or (python_full_version < '3.14' and extra != 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-all' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-assessment' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
+    { name = "pandas", version = "2.3.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.14' and extra != 'extra-21-interplay-adversarial-garak' or (extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment') and extra == 'extra-21-interplay-adversarial-garak' or extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers'" },
     { name = "pandas", version = "3.0.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.14' or extra == 'extra-21-interplay-adversarial-garak'" },
     { name = "pyarrow" },
     { name = "pydantic" },
@@ -1556,7 +1556,7 @@ dependencies = [
     { name = "google-auth" },
     { name = "googleapis-common-protos" },
     { name = "proto-plus" },
-    { name = "protobuf", version = "6.33.6", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment' or extra != 'extra-21-interplay-adversarial-garak' or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
+    { name = "protobuf", version = "6.33.6", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment' or extra != 'extra-21-interplay-adversarial-garak' or extra == 'extra-21-interplay-adversarial-providers'" },
     { name = "protobuf", version = "7.36.2", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-21-interplay-adversarial-garak'" },
     { name = "requests" },
 ]
@@ -1701,7 +1701,7 @@ source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
     { name = "distro" },
-    { name = "google-auth", extra = ["requests"], marker = "extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment' or extra != 'extra-21-interplay-adversarial-garak' or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
+    { name = "google-auth", extra = ["requests"], marker = "extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment' or extra != 'extra-21-interplay-adversarial-garak' or extra == 'extra-21-interplay-adversarial-providers'" },
     { name = "httpx" },
     { name = "pydantic" },
     { name = "requests" },
@@ -1732,7 +1732,7 @@ name = "googleapis-common-protos"
 version = "1.75.5"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "protobuf", version = "6.33.6", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment' or extra != 'extra-21-interplay-adversarial-garak' or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
+    { name = "protobuf", version = "6.33.6", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment' or extra != 'extra-21-interplay-adversarial-garak' or extra == 'extra-21-interplay-adversarial-providers'" },
     { name = "protobuf", version = "7.36.2", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-21-interplay-adversarial-garak'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/8d/2b/6ce81972d5c8cab9705fddce3153be63222d9e12fd96f8baba5038a744dd/googleapis_common_protos-1.75.5.tar.gz", hash = "sha256:c7a866fc34ed29a3b10af627a4b9b1dc2433313ca6e959f0ae4feb132047ed72", size = 156513, upload-time = "2026-09-29T19:26:14.863Z" }
@@ -1967,8 +1967,8 @@ name = "httpcore2"
 version = "2.13.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "h11", marker = "sys_platform != 'emscripten' or (extra == 'extra-21-interplay-adversarial-all' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-assessment' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
-    { name = "truststore", marker = "sys_platform != 'emscripten' or (extra == 'extra-21-interplay-adversarial-all' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-assessment' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
+    { name = "h11" },
+    { name = "truststore" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/cb/f3/1db7aa2bc2524062192bb0e0323969492d1883152a232fe36eea65f4e35c/httpcore2-2.13.1.tar.gz", hash = "sha256:e0aa977abe17e69a3b820a24542a6fa88702676d83880b8d194dcd18408e5103", size = 68071, upload-time = "2026-09-23T07:47:22.372Z" }
 wheels = [
@@ -2048,12 +2048,12 @@ name = "httpx2"
 version = "2.13.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "anyio", marker = "sys_platform != 'emscripten' or (extra == 'extra-21-interplay-adversarial-all' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-assessment' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
-    { name = "httpcore2", marker = "sys_platform != 'emscripten' or (extra == 'extra-21-interplay-adversarial-all' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-assessment' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
-    { name = "httpx2-jsfetch", marker = "sys_platform == 'emscripten' or (extra == 'extra-21-interplay-adversarial-all' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-assessment' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
+    { name = "anyio", marker = "sys_platform != 'emscripten'" },
+    { name = "httpcore2", marker = "sys_platform != 'emscripten'" },
+    { name = "httpx2-jsfetch", marker = "sys_platform == 'emscripten'" },
     { name = "idna" },
-    { name = "truststore", marker = "sys_platform != 'emscripten' or (extra == 'extra-21-interplay-adversarial-all' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-assessment' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
-    { name = "typing-extensions", marker = "python_full_version < '3.13' or (extra == 'extra-21-interplay-adversarial-all' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-assessment' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
+    { name = "truststore", marker = "sys_platform != 'emscripten'" },
+    { name = "typing-extensions", marker = "python_full_version < '3.13'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/d5/44/474bef2a0e9d90f1715d32cb98b0738695ca17ba324095fb2497ed7fbd59/httpx2-2.13.1.tar.gz", hash = "sha256:e48744a19e3af5ee48313d0ce5fe941d5422fae5705ea922a4aabf94d7800dfa", size = 100405, upload-time = "2026-09-23T07:47:23.052Z" }
 wheels = [
@@ -2077,8 +2077,8 @@ dependencies = [
     { name = "click" },
     { name = "filelock" },
     { name = "fsspec", version = "2026.7.0", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-21-interplay-adversarial-garak'" },
-    { name = "fsspec", version = "2026.9.0", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment' or extra != 'extra-21-interplay-adversarial-garak' or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
-    { name = "hf-xet", marker = "platform_machine == 'AMD64' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64' or (extra == 'extra-21-interplay-adversarial-all' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-assessment' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
+    { name = "fsspec", version = "2026.9.0", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment' or extra != 'extra-21-interplay-adversarial-garak' or extra == 'extra-21-interplay-adversarial-providers'" },
+    { name = "hf-xet", marker = "platform_machine == 'AMD64' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64'" },
     { name = "httpx" },
     { name = "packaging" },
     { name = "pyyaml" },
@@ -2188,16 +2188,17 @@ source = { editable = "." }
 dependencies = [
     { name = "data-designer" },
     { name = "numpy" },
-    { name = "pandas", version = "2.3.3", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.14' and extra == 'extra-21-interplay-adversarial-all') or (python_full_version < '3.14' and extra == 'extra-21-interplay-adversarial-assessment') or (python_full_version < '3.14' and extra != 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-all' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-assessment' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
+    { name = "pandas", version = "2.3.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.14' and extra != 'extra-21-interplay-adversarial-garak' or (extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment') and extra == 'extra-21-interplay-adversarial-garak' or extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers'" },
     { name = "pandas", version = "3.0.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.14' or extra == 'extra-21-interplay-adversarial-garak'" },
     { name = "pydantic" },
     { name = "python-dotenv" },
     { name = "pyyaml" },
+    { name = "typer" },
 ]
 
 [package.optional-dependencies]
 all = [
-    { name = "any-llm-sdk", extra = ["all"], marker = "extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment' or extra != 'extra-21-interplay-adversarial-garak' or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
+    { name = "any-llm-sdk", extra = ["all"], marker = "extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment' or extra != 'extra-21-interplay-adversarial-garak' or extra == 'extra-21-interplay-adversarial-providers'" },
     { name = "httpx" },
     { name = "judge-kappa" },
     { name = "pillow" },
@@ -2223,7 +2224,7 @@ multimodal = [
     { name = "pillow" },
 ]
 providers = [
-    { name = "any-llm-sdk", extra = ["all"], marker = "extra == 'extra-21-interplay-adversarial-providers' or (extra == 'extra-21-interplay-adversarial-all' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-assessment' and extra == 'extra-21-interplay-adversarial-garak')" },
+    { name = "any-llm-sdk", extra = ["all"], marker = "extra == 'extra-21-interplay-adversarial-providers' or (extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment') and extra == 'extra-21-interplay-adversarial-garak'" },
 ]
 red-teaming = [
     { name = "any-llm-sdk" },
@@ -2272,6 +2273,7 @@ requires-dist = [
     { name = "python-dotenv", specifier = ">=1.0" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6" },
+    { name = "typer", specifier = ">=0.12,<0.29" },
 ]
 provides-extras = ["all", "assessment", "dev", "garak", "multimodal", "providers", "red-teaming"]
 
@@ -2747,7 +2749,7 @@ dependencies = [
     { name = "anyio", marker = "python_full_version < '3.14' or extra == 'extra-21-interplay-adversarial-garak'" },
     { name = "distro", marker = "python_full_version < '3.14' or extra == 'extra-21-interplay-adversarial-garak'" },
     { name = "httpx2", marker = "python_full_version < '3.14' or extra == 'extra-21-interplay-adversarial-garak'" },
-    { name = "orjson", marker = "(python_full_version < '3.14' and platform_python_implementation != 'PyPy') or (platform_python_implementation != 'PyPy' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-all' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-assessment' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
+    { name = "orjson", marker = "python_full_version < '3.14' and platform_python_implementation != 'PyPy' or (platform_python_implementation != 'PyPy' or extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment') and extra == 'extra-21-interplay-adversarial-garak' or extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers'" },
     { name = "packaging", marker = "python_full_version < '3.14' or extra == 'extra-21-interplay-adversarial-garak'" },
     { name = "pydantic", marker = "python_full_version < '3.14' or extra == 'extra-21-interplay-adversarial-garak'" },
     { name = "requests", marker = "python_full_version < '3.14' or extra == 'extra-21-interplay-adversarial-garak'" },
@@ -3135,12 +3137,12 @@ dependencies = [
     { name = "pydantic-settings" },
     { name = "pyjwt", extra = ["crypto"] },
     { name = "python-multipart" },
-    { name = "pywin32", marker = "sys_platform == 'win32' or (extra == 'extra-21-interplay-adversarial-all' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-assessment' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
+    { name = "pywin32", marker = "sys_platform == 'win32'" },
     { name = "sse-starlette" },
     { name = "starlette" },
     { name = "typing-extensions" },
     { name = "typing-inspection" },
-    { name = "uvicorn", marker = "sys_platform != 'emscripten' or (extra == 'extra-21-interplay-adversarial-all' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-assessment' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
+    { name = "uvicorn", marker = "sys_platform != 'emscripten'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/ba/93/0142dc84a666daf8ad51a34268f34c12fd6fda4f3810c4be2504eecc8212/mcp-1.30.0.tar.gz", hash = "sha256:445414625fce5c295faa505bb11bacece661ab6f4028d57c935db57820b7a3e4", size = 680511, upload-time = "2026-09-07T14:34:15.845Z" }
 wheels = [
@@ -3567,9 +3569,9 @@ dependencies = [
     { name = "regex" },
     { name = "tqdm" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/3a/cb/bbaa9be58e95d21729c6b9194376610230e0755f6de0bf38b6acc0dce079/nltk-3.10.4.tar.gz", hash = "sha256:44679f4e9220abfd496d2c8cdb22f8425ccbe557604f9aa5cacb1c44003dabc1", size = 4300570, upload-time = "2026-10-21T11:34:35.851871Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/3a/cb/bbaa9be58e95d21729c6b9194376610230e0755f6de0bf38b6acc0dce079/nltk-3.10.4.tar.gz", hash = "sha256:44679f4e9220abfd496d2c8cdb22f8425ccbe557604f9aa5cacb1c44003dabc1", size = 4300570, upload-time = "2026-10-21T11:34:35.851Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a2/04/e7816813e409ca874ba2fcc35455db0e4130b79eb277e1f9edd270ca3c69/nltk-3.10.4-py3-none-any.whl", hash = "sha256:769ba5413f265b7d3e87cd163cc28efa01e29eeef8bb6080bc907949d9fcfb51", size = 1722994, upload-time = "2026-10-21T11:34:27.975737Z" },
+    { url = "https://files.pythonhosted.org/packages/a2/04/e7816813e409ca874ba2fcc35455db0e4130b79eb277e1f9edd270ca3c69/nltk-3.10.4-py3-none-any.whl", hash = "sha256:769ba5413f265b7d3e87cd163cc28efa01e29eeef8bb6080bc907949d9fcfb51", size = 1722994, upload-time = "2026-10-21T11:34:27.975Z" },
 ]
 
 [[package]]
@@ -3890,12 +3892,12 @@ resolution-markers = [
     "python_full_version < '3.13' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 dependencies = [
-    { name = "anyio", marker = "extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment' or extra != 'extra-21-interplay-adversarial-garak' or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
-    { name = "httpx2", marker = "extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment' or extra != 'extra-21-interplay-adversarial-garak' or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
-    { name = "jiter", marker = "extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment' or extra != 'extra-21-interplay-adversarial-garak' or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
-    { name = "pydantic", marker = "extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment' or extra != 'extra-21-interplay-adversarial-garak' or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
-    { name = "sniffio", marker = "extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment' or extra != 'extra-21-interplay-adversarial-garak' or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
-    { name = "typing-extensions", marker = "extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment' or extra != 'extra-21-interplay-adversarial-garak' or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
+    { name = "anyio", marker = "extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment' or extra != 'extra-21-interplay-adversarial-garak' or extra == 'extra-21-interplay-adversarial-providers'" },
+    { name = "httpx2", marker = "extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment' or extra != 'extra-21-interplay-adversarial-garak' or extra == 'extra-21-interplay-adversarial-providers'" },
+    { name = "jiter", marker = "extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment' or extra != 'extra-21-interplay-adversarial-garak' or extra == 'extra-21-interplay-adversarial-providers'" },
+    { name = "pydantic", marker = "extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment' or extra != 'extra-21-interplay-adversarial-garak' or extra == 'extra-21-interplay-adversarial-providers'" },
+    { name = "sniffio", marker = "extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment' or extra != 'extra-21-interplay-adversarial-garak' or extra == 'extra-21-interplay-adversarial-providers'" },
+    { name = "typing-extensions", marker = "extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment' or extra != 'extra-21-interplay-adversarial-garak' or extra == 'extra-21-interplay-adversarial-providers'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/b7/a3/3b5576af9c4b8cb7eef1383d33c48a9431b292983fe4b78cbffb31d0aeeb/openai-3.28.0.tar.gz", hash = "sha256:cf0509d32d7bd8eb6a3db02417957cb455212b6629d071826b9ea1f61659e2a4", size = 1827445, upload-time = "2026-10-09T20:50:14.477Z" }
 wheels = [
@@ -3974,7 +3976,7 @@ source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "googleapis-common-protos" },
     { name = "opentelemetry-api" },
-    { name = "opentelemetry-exporter-http-transport", extra = ["requests"], marker = "extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment' or extra != 'extra-21-interplay-adversarial-garak' or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
+    { name = "opentelemetry-exporter-http-transport", extra = ["requests"], marker = "extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment' or extra != 'extra-21-interplay-adversarial-garak' or extra == 'extra-21-interplay-adversarial-providers'" },
     { name = "opentelemetry-exporter-otlp-common" },
     { name = "opentelemetry-exporter-otlp-proto-common" },
     { name = "opentelemetry-proto" },
@@ -4173,10 +4175,10 @@ resolution-markers = [
     "python_full_version < '3.13' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 dependencies = [
-    { name = "numpy", marker = "(python_full_version < '3.14' and extra == 'extra-21-interplay-adversarial-all') or (python_full_version < '3.14' and extra == 'extra-21-interplay-adversarial-assessment') or (python_full_version < '3.14' and extra != 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-all' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-assessment' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
-    { name = "python-dateutil", marker = "(python_full_version < '3.14' and extra == 'extra-21-interplay-adversarial-all') or (python_full_version < '3.14' and extra == 'extra-21-interplay-adversarial-assessment') or (python_full_version < '3.14' and extra != 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-all' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-assessment' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
-    { name = "pytz", marker = "(python_full_version < '3.14' and extra == 'extra-21-interplay-adversarial-all') or (python_full_version < '3.14' and extra == 'extra-21-interplay-adversarial-assessment') or (python_full_version < '3.14' and extra != 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-all' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-assessment' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
-    { name = "tzdata", marker = "(python_full_version < '3.14' and extra == 'extra-21-interplay-adversarial-all') or (python_full_version < '3.14' and extra == 'extra-21-interplay-adversarial-assessment') or (python_full_version < '3.14' and extra != 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-all' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-assessment' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
+    { name = "numpy", marker = "python_full_version < '3.14' and extra != 'extra-21-interplay-adversarial-garak' or (extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment') and extra == 'extra-21-interplay-adversarial-garak' or extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers'" },
+    { name = "python-dateutil", marker = "python_full_version < '3.14' and extra != 'extra-21-interplay-adversarial-garak' or (extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment') and extra == 'extra-21-interplay-adversarial-garak' or extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers'" },
+    { name = "pytz", marker = "python_full_version < '3.14' and extra != 'extra-21-interplay-adversarial-garak' or (extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment') and extra == 'extra-21-interplay-adversarial-garak' or extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers'" },
+    { name = "tzdata", marker = "python_full_version < '3.14' and extra != 'extra-21-interplay-adversarial-garak' or (extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment') and extra == 'extra-21-interplay-adversarial-garak' or extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/33/01/d40b85317f86cf08d853a4f495195c73815fdf205eef3993821720274518/pandas-2.3.3.tar.gz", hash = "sha256:e05e1af93b977f7eafa636d043f9f94c7ee3ac81af99c13508215942e64c993b", size = 4495223, upload-time = "2025-09-29T23:34:51.853Z" }
 wheels = [
@@ -4230,7 +4232,7 @@ resolution-markers = [
 dependencies = [
     { name = "numpy", marker = "python_full_version >= '3.14' or extra == 'extra-21-interplay-adversarial-garak'" },
     { name = "python-dateutil", marker = "python_full_version >= '3.14' or extra == 'extra-21-interplay-adversarial-garak'" },
-    { name = "tzdata", marker = "(python_full_version >= '3.14' and sys_platform == 'emscripten') or (python_full_version >= '3.14' and sys_platform == 'win32') or (sys_platform != 'emscripten' and sys_platform != 'win32' and extra == 'extra-21-interplay-adversarial-all' and extra == 'extra-21-interplay-adversarial-garak') or (sys_platform != 'emscripten' and sys_platform != 'win32' and extra == 'extra-21-interplay-adversarial-assessment' and extra == 'extra-21-interplay-adversarial-garak') or (sys_platform != 'emscripten' and sys_platform != 'win32' and extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers') or (sys_platform == 'emscripten' and extra == 'extra-21-interplay-adversarial-garak') or (sys_platform == 'win32' and extra == 'extra-21-interplay-adversarial-garak')" },
+    { name = "tzdata", marker = "python_full_version >= '3.14' and (sys_platform == 'emscripten' or sys_platform == 'win32') or (sys_platform == 'emscripten' or sys_platform == 'win32' or extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment') and extra == 'extra-21-interplay-adversarial-garak' or extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/e2/17/d7b106e05bfa642e8694451e7d3d759c6a241c5386a5d962e4f66c047e06/pandas-3.0.6.tar.gz", hash = "sha256:66b07ef7315a31bfe1089cd3d71a7de781c9dca986762d0b4fe7c0ef17465d10", size = 4667686, upload-time = "2026-09-17T23:23:18.345Z" }
 wheels = [
@@ -4580,7 +4582,7 @@ name = "proto-plus"
 version = "1.29.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "protobuf", version = "6.33.6", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment' or extra != 'extra-21-interplay-adversarial-garak' or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
+    { name = "protobuf", version = "6.33.6", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment' or extra != 'extra-21-interplay-adversarial-garak' or extra == 'extra-21-interplay-adversarial-providers'" },
     { name = "protobuf", version = "7.36.2", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-21-interplay-adversarial-garak'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/46/70/783e33ffbb4466cc154a94f79b869b92a451e2bd45605054e68ff68b7af6/proto_plus-1.29.0.tar.gz", hash = "sha256:cfb4e62ad7e13dd18f346cabbda00cab39930d36a05791fd81ddb074d6ee884f", size = 58592, upload-time = "2026-09-29T19:26:15.963Z" }
@@ -4993,7 +4995,7 @@ name = "pytest"
 version = "9.1.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "colorama", marker = "sys_platform == 'win32' or (extra == 'extra-21-interplay-adversarial-all' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-assessment' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
+    { name = "colorama", marker = "sys_platform == 'win32'" },
     { name = "iniconfig" },
     { name = "packaging" },
     { name = "pluggy" },
@@ -5010,7 +5012,7 @@ version = "1.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pytest" },
-    { name = "typing-extensions", marker = "python_full_version < '3.13' or (extra == 'extra-21-interplay-adversarial-all' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-assessment' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
+    { name = "typing-extensions", marker = "python_full_version < '3.13'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/43/7c/d36d04db312ecf4298932ef77e6e4a9e8ad017906e24e34f0b0c361a2473/pytest_asyncio-1.4.0.tar.gz", hash = "sha256:c6c0d2259945122819f171a32ecea2c349ead889ee28176caaf492143424be42", size = 58514, upload-time = "2026-05-26T09:56:04.083Z" }
 wheels = [
@@ -5165,7 +5167,7 @@ source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "attrs" },
     { name = "rpds-py" },
-    { name = "typing-extensions", marker = "python_full_version < '3.13' or (extra == 'extra-21-interplay-adversarial-all' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-assessment' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
+    { name = "typing-extensions", marker = "python_full_version < '3.13'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/22/f5/df4e9027acead3ecc63e50fe1e36aca1523e1719559c499951bb4b53188f/referencing-0.37.0.tar.gz", hash = "sha256:44aefc3142c5b842538163acb373e24cce6632bd54bdb01b21ad5863489f50d8", size = 78036, upload-time = "2025-10-13T15:30:48.871Z" }
 wheels = [
@@ -5791,7 +5793,7 @@ version = "1.7.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
-    { name = "typing-extensions", marker = "python_full_version < '3.13' or (extra == 'extra-21-interplay-adversarial-all' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-assessment' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
+    { name = "typing-extensions", marker = "python_full_version < '3.13'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/7b/2b/3850dc6bf7ef71b088962eba31dafc6cffd2f96e577ebb0bb316df96da3e/starlette-1.7.0.tar.gz", hash = "sha256:c79f74ea63cff761804fbbfb182f1e0b440c2d07b164d24700c5a1bab5d6ff5d", size = 2736246, upload-time = "2026-09-23T07:30:26.35Z" }
 wheels = [
@@ -6043,7 +6045,7 @@ version = "2.14.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cuda-bindings", marker = "python_full_version < '3.15' and sys_platform == 'linux'" },
-    { name = "cuda-toolkit", extra = ["cublas", "cudart", "cufft", "cufile", "cupti", "curand", "cusolver", "cusparse", "nvjitlink", "nvrtc", "nvtx"], marker = "(sys_platform == 'linux' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-all' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-assessment' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
+    { name = "cuda-toolkit", extra = ["cublas", "cudart", "cufft", "cufile", "cupti", "curand", "cusolver", "cusparse", "nvjitlink", "nvrtc", "nvtx"], marker = "(sys_platform == 'linux' or extra == 'extra-21-interplay-adversarial-all' or extra == 'extra-21-interplay-adversarial-assessment') and extra == 'extra-21-interplay-adversarial-garak' or extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers'" },
     { name = "filelock" },
     { name = "fsspec", version = "2026.7.0", source = { registry = "https://pypi.org/simple" } },
     { name = "jinja2" },
@@ -6081,7 +6083,7 @@ name = "tqdm"
 version = "4.70.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "colorama", marker = "sys_platform == 'win32' or (extra == 'extra-21-interplay-adversarial-all' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-assessment' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
+    { name = "colorama", marker = "sys_platform == 'win32'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/0d/ea/b2a5bd54b28a324dae8211928b2d730b6547500342c7e6c6dea08bd0a485/tqdm-4.70.1.tar.gz", hash = "sha256:cefd0eca11b2a37a3aee776544d4f4ae913f02688135b5556b8788dfa474afc4", size = 171846, upload-time = "2026-09-11T07:25:16.601Z" }
 wheels = [
@@ -6138,7 +6140,7 @@ version = "0.27.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "annotated-doc" },
-    { name = "colorama", marker = "sys_platform == 'win32' or (extra == 'extra-21-interplay-adversarial-all' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-assessment' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
+    { name = "colorama", marker = "sys_platform == 'win32'" },
     { name = "rich" },
     { name = "shellingham" },
 ]
@@ -6300,8 +6302,8 @@ name = "uvicorn"
 version = "0.54.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "click", marker = "sys_platform != 'emscripten' or (extra == 'extra-21-interplay-adversarial-all' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-assessment' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
-    { name = "h11", marker = "sys_platform != 'emscripten' or (extra == 'extra-21-interplay-adversarial-all' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-assessment' and extra == 'extra-21-interplay-adversarial-garak') or (extra == 'extra-21-interplay-adversarial-garak' and extra == 'extra-21-interplay-adversarial-providers')" },
+    { name = "click" },
+    { name = "h11" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/da/34/30e9280707135d2cfc589dfff3cb796bd07a3aeb1a3e415ba09dd89d7bb4/uvicorn-0.54.0.tar.gz", hash = "sha256:a2e33cbfaa0306f8e6b0c13e0cb89d7d7a2da3e62b90c66e18c33d9807b28620", size = 112283, upload-time = "2026-09-25T06:52:37.601Z" }
 wheels = [
