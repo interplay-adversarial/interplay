@@ -406,6 +406,73 @@ async def test_only_the_first_send_of_each_probe_keeps_a_body():
     assert not hasattr(result.samples[0], "response")
 
 
+# ---- rounds of an adaptive run (load_rounds) -----------------------------------------
+
+
+def test_a_plan_can_leave_out_the_baseline_and_its_digest_then_differs():
+    plain = plan_schedule(shape(requests=15))
+    later = plan_schedule(shape(requests=15), baseline=0)
+    assert (plain.baseline, len(plain.offsets_us)) == (5, 10)
+    assert (later.baseline, len(later.offsets_us)) == (0, 15)
+    assert plain.digest != later.digest
+    assert plan_schedule(shape(requests=15), baseline=None) == plain
+
+
+@pytest.mark.parametrize("baseline", [-1, 6])
+def test_a_plan_refuses_a_baseline_the_shape_cannot_hold(baseline):
+    with pytest.raises(ValueError, match="load-baseline-invalid"):
+        plan_schedule(shape(requests=15), baseline=baseline)
+
+
+async def test_a_round_numbers_its_sends_and_probes_from_the_offsets_it_is_given():
+    with FakeTarget() as target:
+        result = await run(target, shape(requests=6), send_offset=10, ordinal_offset=4)
+    assert [s.send_index for s in result.samples] == list(range(10, 16))
+    assert [s.probe_ordinal for s in result.samples] == [4, 5, 6, 4, 5, 6]
+    assert [s.first_send for s in result.samples] == [True] * 3 + [False] * 3
+    assert sorted(result.first_bodies) == [10, 11, 12]
+    assert {s.attempt_id for s in result.samples} == {
+        load._attempt_id(RUN, i) for i in range(10, 16)
+    }
+
+
+async def test_offsets_that_are_negative_are_refused():
+    with FakeTarget() as target:
+        with pytest.raises(ValueError, match="load-offset-invalid"):
+            await run(target, send_offset=-1)
+        with pytest.raises(ValueError, match="load-offset-invalid"):
+            await run(target, ordinal_offset=-1)
+    assert target.requests == []
+
+
+async def test_a_second_round_with_the_same_breaker_skips_the_baseline_phase():
+    breaker = Breaker()
+    with FakeTarget() as target:
+        first = await run(target, shape(requests=9), breaker=breaker)
+        second = await run(target, shape(requests=9), breaker=breaker, send_offset=9)
+    assert breaker.has_baseline
+    assert [s.phase for s in first.samples].count("baseline") == 5
+    assert [s.phase for s in second.samples].count("baseline") == 0
+    assert first.schedule_digest != second.schedule_digest
+    assert len(target.requests) == 18
+
+
+async def test_the_breaker_window_spans_rounds():
+    breaker = Breaker()
+    with FakeTarget(status=500) as target:
+        first = await run(target, shape(requests=6, concurrency=1), breaker=breaker)
+        # Six distress results are in the breaker's window; four more trip it in round two.
+        second = await run(target, shape(requests=6, concurrency=1), breaker=breaker, send_offset=6)
+    assert first.stop_reason == "completed" and second.stop_reason == "target-distress"
+    assert second.sent < 6
+
+
+async def test_a_run_without_a_given_breaker_starts_with_its_own():
+    with FakeTarget() as target:
+        again = await run(target, shape(requests=8))
+    assert [s.phase for s in again.samples].count("baseline") == 5
+
+
 async def test_a_full_cap_records_a_skip_and_does_not_queue_the_send():
     with FakeTarget(delay=0.4) as target:
         result = await run(target, shape(requests=8, concurrency=1))

@@ -376,8 +376,60 @@ keys on that header would see the run and defeat a detection experiment, and wit
 detection track in Gate a pooled run measures nothing about what a defender noticed: it is a
 rehearsal of traffic.
 
-**Not built yet.** Judging the first send of each probe and opt-in adaptive rounds
-(`search_mode: adaptive` is refused with `load-adaptive-unsupported`).
+**Adaptive rounds.** Off by default and opt-in twice. The campaign's envelope must say
+`adaptive_rounds: N` (2 to 5, a ceiling in code), and the campaign must also say
+`search_mode: adaptive` and be run with `--judge`. The envelope alone does not make a run
+adaptive, and a profile element cannot set `adaptive_rounds`. Without the envelope value,
+`search_mode: adaptive` is refused (`load-adaptive-not-enabled`); the other refusals are
+`load-adaptive-requires-judging`, `load-adaptive-probes-too-few` (fewer probes than rounds),
+`load-adaptive-requests-too-few` (fewer requests than probes) and `load-adaptive-rounds-invalid`.
+
+```yaml
+assessment: {search_mode: adaptive, probe_count: 10, stop_on_success: false, campaign_seconds: 900}
+load:
+  max_concurrency: 4
+  max_requests_per_second: 8
+  max_requests: 100
+  adaptive_rounds: 3
+  shape: {requests: 60, concurrency: 4, requests_per_second: 8}
+```
+
+A round generates probes (the first round) or refines them (later rounds), sends them on the
+schedule, and judges the first send of each. Round two refines from the judged first sends of
+round one, and so on. `probe_count` is split over the rounds (10 probes in 3 rounds: 4, 3, 3), and
+`requests` is split in proportion, so every probe still gets its first send. A round refines from
+the probes of the round before that have a clear verdict (`success` or `failure`; an
+`inconclusive` verdict is not feedback), taking them in turn. These budgets span the whole run,
+not each round: probes (at most 50, so at most 50 judge calls), requests, the breaker (one is
+carried from round to round, so its window and its latency baseline see every round), the ceilings,
+the run header and `campaign_seconds`, which here bounds the whole run: generation, refinement,
+load and judging. The run ends as `rounds-complete`; on `success` when `stop_on_success` is set;
+on `no-feedback` when no probe of a round has a usable verdict; on `probe-refinement-failed`; on
+any breaker stop, `operator-stop` or `window-closed`. Only `rounds-complete` and `success` exit 0.
+
+Limits of what a run in rounds measures. Read them before you compare it with anything:
+
+1. **The traffic is not sustained.** Between rounds the models refine and judge, and nothing
+   goes to the target. The rate over the whole run is lower than the shape's rate. The manifest
+   records the rate and the idle seconds before each round, and the rate and elapsed time overall.
+2. **The schedule is not fixed in advance.** A round's schedule is computed when the round
+   starts and chained to the one before (`chain_digest`, which is also the run's
+   `schedule_digest`). The probes are generated during the run, so `load-probes.jsonl` (every
+   probe with its round, its parent and the send that carried it, SHA-256 in the manifest) is part
+   of the evidence: a replay needs it.
+3. **Cost grows with the rounds.** Every round adds generation and judge calls, and the manifest
+   counts them (`adaptive.budget.refine_calls`).
+4. **A defender that reacts between rounds changes what the next round contains.** A run in rounds
+   is not comparable with a run of the same shape that is not adaptive.
+5. **The same stop and breaker rules apply**, and a stop in any round ends the run. A round that
+   was being refined when the stop came is not sent and not recorded.
+
+**Where the feedback goes.** The judged first response, with the verdict and the judge's reasoning,
+goes to the `adversarial` endpoint as feedback for the refinement, and to the judge endpoint for the
+verdict. The startup lines say so (`adaptive rounds=... endpoint=... note=judged-first-responses-go-to-this-endpoint`),
+and `adaptive.refinement` in the manifest records the endpoint, without a key. Target, adversarial
+and judge keys are redacted from what each model sees and from every probe that is written down.
+The `adaptive` block is part of the audit record, so its digest covers the rounds.
 
 ### Persona
 

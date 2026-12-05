@@ -46,7 +46,7 @@ change. A campaign that does not use the new entry point behaves exactly as it d
 **2. Three phases, in order.** Generate every probe first, then send from a scheduler, then
 judge afterwards. The probes are the same `Probe` records the sequential runner uses. Adaptive
 search is off by default and is refused unless the campaign turns it on
-(`load-adaptive-unsupported`), because refinement needs each result before the next probe.
+(`load-adaptive-not-enabled`), because refinement needs each result before the next probe.
 Decision 14 describes the opt-in, which runs in rounds.
 
 **3. The schedule is open-loop with an in-flight cap.** Sends happen at scheduled times
@@ -188,6 +188,26 @@ be reviewed). An element cannot enable it. When on:
 - The run ends as the sequential adaptive mode does (an inconclusive result, or a success when
   `stop_on_success` is set) or when the breaker, the stop file or the deadline says so.
 
+**Built on 2026-12-04** (`load_rounds.py`, `interplay assess-load`). How the points above were
+settled when it was built:
+
+- *Three switches, all required.* The envelope's `adaptive_rounds` (2 to 5) permits it, the
+  campaign's `search_mode: adaptive` asks for it, and `--judge` supplies the feedback.
+  The envelope alone does not make a run adaptive. Missing any one is a refusal with its own
+  code, before anything is sent.
+- *Probes and requests are split over the rounds*, as evenly as possible with the earlier
+  rounds taking the remainder, and a round never gets fewer requests than probes.
+- *Feedback is a clear verdict.* The sequential mode stops on any inconclusive record. In
+  rounds that would end most runs, because a first send is often skipped or unusable. A round
+  refines from its probes that have a `success` or `failure` verdict and ends the run
+  (`no-feedback`) only when it has none.
+- *One deadline.* `campaign_seconds` bounds the whole run (generation, refinement, load,
+  judging), and each round's load window is what is left of it.
+- *A new data flow.* The judged first response goes to the adversarial endpoint as feedback.
+  The startup log and the manifest name that endpoint, as they name the judge endpoint.
+- *The probes are written down* in `load-probes.jsonl`, and the `adaptive` block, with the
+  chained digests, is part of the audit record and so of its digest.
+
 The documentation must state these limits next to the setting:
 
 1. Traffic is **not sustained**. There is an idle gap between rounds while the models refine
@@ -274,7 +294,7 @@ Sizes are rough and exclude review. Rows marked built are described under "Built
 | First-send judging (built, opt-in `--judge`) | `judge_update` shared with the sequential runner, `load_judging.judge_first_sends`, `load-judgments.jsonl`, the judge endpoint named in the log and the manifest | S |
 | Loopback fake target for tests (built) | A local server whose status, delay and failures a test controls | S |
 | Run header and identity gate (built) | One header on every request, `identity: pooled` check against the envelope, pool and entry in the record | S |
-| Adaptive rounds (opt-in) | `adaptive_rounds` in the envelope, round loop, chained schedule digests, run-wide budgets | M |
+| Adaptive rounds (built, opt-in) | `adaptive_rounds` in the envelope, `load_rounds.run_rounds`, chained schedule digests, run-wide budgets, `load-probes.jsonl` | M |
 | Documentation | Envelope, ceiling overrides, the audit record, identity and the limits above, including the adaptive limits, in `assessment.md` | S |
 | Gate join (separate ADR) | Run id carried into a `detection` observation | M, later |
 

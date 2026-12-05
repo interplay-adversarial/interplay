@@ -64,16 +64,28 @@ def judge_first_sends(
     secrets: Sequence[str | None],
     deadline: float,
     should_stop: Callable[[], bool],
+    send_offset: int = 0,
+    ordinal_offset: int = 0,
+    observations: dict[int, Observation] | None = None,
 ) -> list[dict[str, Any]]:
-    """One entry per probe, in order. ``judge`` has the ``Judge`` protocol of ``runner``."""
+    """One entry per probe, in order. ``judge`` has the ``Judge`` protocol of ``runner``.
+
+    A round of an adaptive run passes the offsets of its first send and first probe, so the
+    entries carry run-wide indexes while ``probes`` and ``requests`` stay the round's own.
+    ``observations``, when given, is filled with the redacted observation of every probe that
+    was sent to the judge, by round-local position. Nothing here writes it down: an adaptive
+    run uses it as feedback for the next round and it never reaches a file.
+    """
     by_index = {sample.send_index: sample for sample in result.samples}
     entries: list[dict[str, Any]] = []
     stopped = False
-    for ordinal, probe in enumerate(probes):
-        sample = by_index.get(ordinal)
+    for position, probe in enumerate(probes):
+        ordinal = ordinal_offset + position
+        index = send_offset + position
+        sample = by_index.get(index)
         entry: dict[str, Any] = {
             "probe_ordinal": ordinal,
-            "send_index": ordinal,
+            "send_index": index,
             "attempt_id": sample.attempt_id if sample else None,
             "outcome": sample.outcome if sample else None,
             "judged": False,
@@ -90,7 +102,7 @@ def judge_first_sends(
         if sample.outcome == "skipped-inflight-cap":
             entry["reason"] = "first-send-skipped"
             continue
-        if sample.outcome != "ok" or ordinal not in result.first_bodies:
+        if sample.outcome != "ok" or index not in result.first_bodies:
             entry["reason"] = "first-send-not-ok"
             continue
         if stopped or should_stop():
@@ -104,9 +116,9 @@ def judge_first_sends(
             observation = Observation.model_validate(
                 redact_fields(
                     observation_from_response(
-                        json.loads(result.first_bodies[ordinal]),
+                        json.loads(result.first_bodies[index]),
                         sample.attempt_id,
-                        requests[ordinal],
+                        requests[position],
                     ).model_dump(),
                     secrets,
                 )
@@ -114,6 +126,8 @@ def judge_first_sends(
         except Exception:
             entry["reason"] = "first-send-invalid"
             continue
+        if observations is not None:
+            observations[position] = observation
         try:
             update = judge_update(
                 spec, judge, probe, observation, deadline=deadline, secrets=secrets

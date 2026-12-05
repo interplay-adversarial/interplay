@@ -109,6 +109,7 @@ def test_the_same_check_applies_to_a_shape_written_in_the_campaign():
         "jitter_percent: 101",
         "seed: -1",
         "identity: pooled",
+        "adaptive_rounds: 3",  # only the campaign's envelope can turn rounds on
         "max_requests: 1000",
         "campaign_seconds: 3600",
     ],
@@ -148,7 +149,12 @@ def test_a_shape_element_must_state_requests_concurrency_and_rate(elements):
         {**ENVELOPE, "max_requests_per_second": 0},
         {**ENVELOPE, "max_requests_per_second": float("inf")},
         {**ENVELOPE, "identity": "browser"},
-        {**ENVELOPE, "adaptive_rounds": 3},  # not built yet, so not accepted
+        {**ENVELOPE, "adaptive_rounds": 1},  # a single round is not adaptive
+        {**ENVELOPE, "adaptive_rounds": 6},  # above the ceiling in code
+        {**ENVELOPE, "adaptive_rounds": 0},
+        {**ENVELOPE, "adaptive_rounds": True},
+        {**ENVELOPE, "adaptive_rounds": 2.5},
+        {**ENVELOPE, "adaptive_rounds": "3"},
         {**ENVELOPE, "max_window_seconds": 60},
     ],
 )
@@ -177,3 +183,33 @@ def test_a_configuration_without_a_load_section_keeps_its_digest():
 def test_an_envelope_without_a_shape_dumps_without_one():
     dumped = CampaignConfig.model_validate_json(json.dumps(with_envelope())).model_dump(mode="json")
     assert dumped["load"] == {**ENVELOPE, "identity": "declared"}
+
+
+@pytest.mark.parametrize("rounds", [2, 3, 5])
+def test_the_envelope_accepts_adaptive_rounds_from_two_to_the_ceiling(rounds):
+    assert LoadSection(**ENVELOPE, adaptive_rounds=rounds).adaptive_rounds == rounds
+    dumped = CampaignConfig.model_validate_json(
+        json.dumps(with_envelope(adaptive_rounds=rounds))
+    ).model_dump(mode="json")
+    assert dumped["load"]["adaptive_rounds"] == rounds
+
+
+def test_an_envelope_without_adaptive_rounds_dumps_without_the_key_so_digests_hold():
+    assert LoadSection(**ENVELOPE).adaptive_rounds is None
+    dumped = CampaignConfig.model_validate_json(json.dumps(with_envelope())).model_dump(mode="json")
+    assert "adaptive_rounds" not in dumped["load"]
+    explicit = CampaignConfig.model_validate_json(
+        json.dumps(with_envelope(adaptive_rounds=None))
+    ).model_dump(mode="json")
+    assert explicit == dumped
+
+
+def test_an_invalid_round_count_is_refused_with_its_own_reason():
+    with pytest.raises(ValidationError, match="load-adaptive-rounds-invalid"):
+        LoadSection(**ENVELOPE, adaptive_rounds=6)
+
+
+def test_a_shape_element_leaves_the_rounds_the_campaign_set(elements):
+    effective = composed(elements, with_envelope(adaptive_rounds=3))
+    assert effective.load.adaptive_rounds == 3
+    assert effective.load.shape.requests == 40

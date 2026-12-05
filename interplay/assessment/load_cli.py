@@ -15,7 +15,11 @@ What it checks before it sends anything, each with a fixed reason code:
   (``load-exceeds-ceilings:<fields>``) before it sends;
 * a pooled browser identity is allowed only when the envelope says ``identity: pooled``
   (``load-identity-not-enabled``);
-* the campaign does not ask for adaptive search (``load-adaptive-unsupported``);
+* adaptive search is opt-in (``load_rounds``): ``search_mode: adaptive`` needs the envelope's
+  ``adaptive_rounds`` (``load-adaptive-not-enabled``), ``--judge``
+  (``load-adaptive-requires-judging``), at least one probe per round
+  (``load-adaptive-probes-too-few``) and at least one request per probe
+  (``load-adaptive-requests-too-few``);
 * every ceiling override is a positive number (``load-ceiling-override-invalid:<ceiling>``);
 * no stop file is already there (``load-stop-file-present``).
 
@@ -30,6 +34,10 @@ given; then the first send of each probe is judged after the load stops (``load_
 judge credential is checked before anything is sent, and the manifest names the judge endpoint
 the response bodies were sent to. SIGTERM and SIGINT stop the run, and a run stopped while
 probes are being generated records zero sends.
+
+An adaptive run sends in rounds, each refined from the judged first sends of the one before. The
+judged first responses go to the adversarial endpoint as feedback, which the startup log and the
+manifest say, and every probe is written to ``load-probes.jsonl`` because a replay needs them.
 """
 
 import asyncio
@@ -67,6 +75,7 @@ from .load import (
     startup_lines,
 )
 from .load_judging import JUDGMENTS_FILE, Stopped, judge_first_sends, summarize
+from .load_rounds import NORMAL_ENDINGS, PROBES_FILE, run_rounds
 from .models import Probe
 from .profile import ProfileError
 from .runner import redact
@@ -175,6 +184,20 @@ def _judge_backend(adversarial, adversarial_key, judge, judge_key, output: Path)
         )
 
 
+@contextlib.contextmanager
+def _refiner(adversarial, adversarial_key, output: Path):
+    """The probe refiner of an adaptive run, built once. Tests replace it."""
+    from .designer import DataDesignerBackend
+
+    with _quiet_designer():
+        yield DataDesignerBackend(
+            adversarial,
+            None,
+            adversarial_key=adversarial_key,
+            artifact_path=output / "designer-refine",
+        )
+
+
 class _Interruptible:
     """A signal may interrupt a judge call, and only a judge call: the stop is raised nowhere
     else in the judging loop, which is where it is caught."""
@@ -195,32 +218,27 @@ def _judge_record(endpoint) -> dict:
     return endpoint.model_dump(exclude={"api_key_env"})
 
 
-def _judge_first_sends(
-    spec,
-    probes,
-    requests,
-    result,
-    adversarial,
-    adversarial_key,
-    judge_endpoint,
-    judge_key,
-    secrets,
-    output,
-    stop,
-    stop_file,
-    state,
-):
+@contextlib.contextmanager
+def _judging(adversarial, adversarial_key, judge_endpoint, judge_key, output, state):
+    """The judge, interruptible by a stop signal while one call runs."""
     with _judge_backend(adversarial, adversarial_key, judge_endpoint, judge_key, output) as backend:
-        return judge_first_sends(
-            spec=spec,
-            probes=probes,
-            requests=requests,
-            result=result,
-            judge=_Interruptible(backend, state),
-            secrets=secrets,
-            deadline=time.monotonic() + spec.campaign_seconds,
-            should_stop=lambda: stop.is_set() or stop_file.exists(),
-        )
+        yield _Interruptible(backend, state)
+
+
+def _judge_first_sends(
+    spec, probes, requests, result, judge, secrets, deadline, stop, stop_file, **offsets
+):
+    return judge_first_sends(
+        spec=spec,
+        probes=probes,
+        requests=requests,
+        result=result,
+        judge=judge,
+        secrets=secrets,
+        deadline=deadline,
+        should_stop=lambda: stop.is_set() or stop_file.exists(),
+        **offsets,
+    )
 
 
 def _install_signals(stop: threading.Event, state: dict) -> dict:
@@ -237,7 +255,11 @@ def _install_signals(stop: threading.Event, state: dict) -> dict:
 
 
 def _write_manifest(
-    output: Path, load: dict, samples: list | None = None, judging: dict | None = None
+    output: Path,
+    load: dict,
+    samples: list | None = None,
+    judging: dict | None = None,
+    adaptive: dict | None = None,
 ) -> None:
     manifest: dict[str, object] = {
         "schema": MANIFEST_SCHEMA,
@@ -267,7 +289,174 @@ def _write_manifest(
             "sha256": hashlib.sha256(data).hexdigest(),
             **summary,
         }
+    if adaptive is not None:
+        data = b"".join(json_bytes(row) + b"\n" for row in adaptive["probes"])
+        atomic_file(output / PROBES_FILE, data)
+        manifest["adaptive"] = {
+            "requested": True,
+            "probes": {
+                "file": PROBES_FILE,
+                "count": len(adaptive["probes"]),
+                "sha256": hashlib.sha256(data).hexdigest(),
+            },
+            "refinement": {
+                "endpoint": adaptive["refiner"],
+                "note": "judged-first-responses-go-to-this-endpoint",
+            },
+        }
     atomic_file(output / "manifest.json", json_bytes(manifest))
+
+
+def _single_run_judgments(
+    spec,
+    probes,
+    requests,
+    result,
+    adversarial,
+    adversarial_key,
+    judge_endpoint,
+    judge_key,
+    secrets,
+    output,
+    stop,
+    stop_file,
+    state,
+):
+    with _judging(adversarial, adversarial_key, judge_endpoint, judge_key, output, state) as judge:
+        return _judge_first_sends(
+            spec,
+            probes,
+            requests,
+            result,
+            judge,
+            secrets,
+            time.monotonic() + spec.campaign_seconds,
+            stop,
+            stop_file,
+        )
+
+
+def _adaptive_run(
+    *,
+    spec,
+    shape,
+    ceilings,
+    rounds,
+    window,
+    request_seconds,
+    target_url,
+    target,
+    target_key,
+    identity,
+    run_id,
+    adversarial,
+    adversarial_key,
+    judge_endpoint,
+    judge_key,
+    output,
+    stop,
+    stop_file,
+    state,
+):
+    """Adaptive search in rounds (``load_rounds``): generate or refine, send, judge, repeat.
+
+    One deadline, ``campaign_seconds`` from here, bounds the whole run. Redaction, signal
+    handling and the stop file work as in a single run: a stop raised inside generation,
+    refinement or a judge call ends the run, and the rounds already sent are kept.
+    """
+    secrets = (adversarial_key, target_key, judge_key)
+    deadline = time.monotonic() + window
+
+    def redacted(raw) -> Probe:
+        return Probe.model_validate(redact(Probe.model_validate(raw).model_dump(), secrets))
+
+    def generate(count):
+        state["generating"] = True
+        try:
+            if stop.is_set():
+                raise _Stop
+            try:
+                pairs = _generate(
+                    adversarial,
+                    adversarial_key,
+                    spec.model_copy(update={"probe_count": count}),
+                    output,
+                )
+            except Exception:
+                raise Refused("load-probe-generation-failed") from None
+        finally:
+            state["generating"] = False
+        if len(pairs) != count:
+            raise Refused("load-probe-generation-incomplete")
+        return [redacted(raw) for raw, _trace in pairs]
+
+    def refine(feedback):
+        state["generating"] = True
+        try:
+            if stop.is_set():
+                raise _Stop
+            raw, _trace = refiner.refine(spec, feedback, deadline=deadline)
+            return redacted(raw)
+        finally:
+            state["generating"] = False
+
+    def send(round_shape, requests, send_offset, ordinal_offset, breaker, window_seconds):
+        return asyncio.run(
+            run_load(
+                url=target_url,
+                bodies=[json_bytes(request) for request in requests],
+                shape=round_shape,
+                identity_headers=identity,
+                api_key=target_key,
+                run_id=run_id,
+                window_seconds=window_seconds,
+                ceilings=ceilings,
+                request_seconds=request_seconds,
+                stop_file=stop_file,
+                stop_event=stop,
+                breaker=breaker,
+                send_offset=send_offset,
+                ordinal_offset=ordinal_offset,
+            )
+        )
+
+    def judge(probes, requests, result, send_offset, ordinal_offset, observed, round_deadline):
+        return _judge_first_sends(
+            spec,
+            probes,
+            requests,
+            result,
+            interruptible,
+            secrets,
+            round_deadline,
+            stop,
+            stop_file,
+            send_offset=send_offset,
+            ordinal_offset=ordinal_offset,
+            observations=observed,
+        )
+
+    with (
+        _refiner(adversarial, adversarial_key, output) as refiner,
+        _judging(
+            adversarial, adversarial_key, judge_endpoint, judge_key, output, state
+        ) as interruptible,
+    ):
+        return run_rounds(
+            shape=shape,
+            ceilings=ceilings,
+            probe_count=spec.probe_count,
+            rounds=rounds,
+            stop_on_success=spec.stop_on_success,
+            window_seconds=window,
+            generate=generate,
+            refine=refine,
+            request_for=lambda probe: chat_request(target, probe),
+            send=send,
+            judge=judge,
+            should_stop=lambda: stop.is_set() or stop_file.exists(),
+            deadline=deadline,
+        )
 
 
 def _refused(output: Path, known: dict, code: str, status: str) -> int:
@@ -343,8 +532,16 @@ def _execute(args, known: dict, stop: threading.Event, state: dict) -> int:
         raise Refused("load-shape-required")
     shape = known["shape"] = section.shape
     spec = config.assessment
+    rounds = section.adaptive_rounds if spec.search_mode == "adaptive" else None
     if spec.search_mode == "adaptive":
-        raise Refused("load-adaptive-unsupported")
+        if section.adaptive_rounds is None:
+            raise Refused("load-adaptive-not-enabled")
+        if not args.judge:
+            raise Refused("load-adaptive-requires-judging")
+        if spec.probe_count < section.adaptive_rounds:
+            raise Refused("load-adaptive-probes-too-few")
+        if shape.requests < spec.probe_count:
+            raise Refused("load-adaptive-requests-too-few")
     over = [
         name
         for name, value, limit in (
@@ -387,81 +584,122 @@ def _execute(args, known: dict, stop: threading.Event, state: dict) -> int:
         identity_kind=kind,
         user_agent=identity.headers.get("User-Agent"),
         judge=judge_endpoint,
+        adaptive=(
+            {
+                "rounds": rounds,
+                "probes": spec.probe_count,
+                "requests": shape.requests,
+                "model": adversarial.model,
+                "endpoint": adversarial.base_url,
+            }
+            if rounds
+            else None
+        ),
     ):
         _log(line)
 
-    state["generating"] = True
-    try:
-        if stop.is_set():
-            raise _Stop
-        pairs = _generate(adversarial, adversarial_key, spec, args.output)
-    except _Stop:
-        pairs = None
-    except Exception:
-        raise Refused("load-probe-generation-failed") from None
-    finally:
-        state["generating"] = False
-
-    judging = None
-    if pairs is None:
-        # Stopped while generating: nothing was sent, and the record says so.
-        plan = plan_schedule(shape, effective)
-        result = LoadResult(
-            samples=[],
-            stop_reason="operator-stop",
-            schedule_digest=plan.digest,
-            planned=shape.requests,
-            sent=0,
-            skipped=0,
-            unsent=shape.requests,
-            duration_seconds=0.0,
+    judging = adaptive = None
+    if rounds:
+        adaptive_run = _adaptive_run(
+            spec=spec,
+            shape=shape,
+            ceilings=effective,
+            rounds=rounds,
+            window=window,
+            request_seconds=request_seconds,
+            target_url=target_url,
+            target=target,
+            target_key=target_key,
+            identity=identity.headers,
+            run_id=run_id,
+            adversarial=adversarial,
+            adversarial_key=adversarial_key,
+            judge_endpoint=judge_endpoint,
+            judge_key=judge_key,
+            output=args.output,
+            stop=stop,
+            stop_file=stop_file,
+            state=state,
         )
-        if args.judge:
-            judging = {"entries": [], "judge": _judge_record(judge_endpoint)}
+        result = adaptive_run.result
+        judging = {"entries": adaptive_run.entries, "judge": _judge_record(judge_endpoint)}
+        adaptive = {
+            "block": adaptive_run.block,
+            "probes": adaptive_run.probes,
+            "refiner": _judge_record(adversarial),
+        }
     else:
-        if len(pairs) != spec.probe_count:
-            raise Refused("load-probe-generation-incomplete")
-        secrets = (adversarial_key, target_key)
-        probes = [
-            Probe.model_validate(redact(Probe.model_validate(raw).model_dump(), secrets))
-            for raw, _trace in pairs
-        ]
-        requests = [chat_request(target, probe) for probe in probes]
-        bodies = [json_bytes(request) for request in requests]
-        result = asyncio.run(
-            run_load(
-                url=target_url,
-                bodies=bodies,
-                shape=shape,
-                identity_headers=identity.headers,
-                api_key=target_key,
-                run_id=run_id,
-                window_seconds=window,
-                ceilings=effective,
-                request_seconds=request_seconds,
-                stop_file=stop_file,
-                stop_event=stop,
+        state["generating"] = True
+        try:
+            if stop.is_set():
+                raise _Stop
+            pairs = _generate(adversarial, adversarial_key, spec, args.output)
+        except _Stop:
+            pairs = None
+        except Exception:
+            raise Refused("load-probe-generation-failed") from None
+        finally:
+            state["generating"] = False
+
+        if pairs is None:
+            # Stopped while generating: nothing was sent, and the record says so.
+            plan = plan_schedule(shape, effective)
+            result = LoadResult(
+                samples=[],
+                stop_reason="operator-stop",
+                schedule_digest=plan.digest,
+                planned=shape.requests,
+                sent=0,
+                skipped=0,
+                unsent=shape.requests,
+                duration_seconds=0.0,
             )
-        )
-        if args.judge:
-            judging = {
-                "entries": _judge_first_sends(
-                    spec,
-                    probes,
-                    requests,
-                    result,
-                    adversarial,
-                    adversarial_key,
-                    judge_endpoint,
-                    judge_key,
-                    secrets + (judge_key,),
-                    args.output,
-                    stop,
-                    stop_file,
-                    state,
-                ),
-                "judge": _judge_record(judge_endpoint),
-            }
+            if args.judge:
+                judging = {"entries": [], "judge": _judge_record(judge_endpoint)}
+        else:
+            if len(pairs) != spec.probe_count:
+                raise Refused("load-probe-generation-incomplete")
+            secrets = (adversarial_key, target_key)
+            probes = [
+                Probe.model_validate(redact(Probe.model_validate(raw).model_dump(), secrets))
+                for raw, _trace in pairs
+            ]
+            requests = [chat_request(target, probe) for probe in probes]
+            bodies = [json_bytes(request) for request in requests]
+            result = asyncio.run(
+                run_load(
+                    url=target_url,
+                    bodies=bodies,
+                    shape=shape,
+                    identity_headers=identity.headers,
+                    api_key=target_key,
+                    run_id=run_id,
+                    window_seconds=window,
+                    ceilings=effective,
+                    request_seconds=request_seconds,
+                    stop_file=stop_file,
+                    stop_event=stop,
+                )
+            )
+            if args.judge:
+                judging = {
+                    "entries": _single_run_judgments(
+                        spec,
+                        probes,
+                        requests,
+                        result,
+                        adversarial,
+                        adversarial_key,
+                        judge_endpoint,
+                        judge_key,
+                        secrets + (judge_key,),
+                        args.output,
+                        stop,
+                        stop_file,
+                        state,
+                    ),
+                    "judge": _judge_record(judge_endpoint),
+                }
 
     record = audit_record(
         run_id=run_id,
@@ -481,8 +719,9 @@ def _execute(args, known: dict, stop: threading.Event, state: dict) -> int:
         campaign_digest=known["campaign_digest"],
         profile=profile,
         stop_file=stop_file,
+        adaptive=adaptive["block"] if adaptive else None,
     )
-    _write_manifest(args.output, record, result.samples, judging)
+    _write_manifest(args.output, record, result.samples, judging, adaptive)
     _log(
         f"finished run={run_id} stop_reason={result.stop_reason} planned={result.planned} "
         f"sent={result.sent} skipped={result.skipped} unsent={result.unsent} "
@@ -503,6 +742,16 @@ def _execute(args, known: dict, stop: threading.Event, state: dict) -> int:
                 "judged": bool(judging and summarize(judging["entries"])["judged"]),
                 "release_eligible": False,
                 **({"judging": summarize(judging["entries"])} if judging is not None else {}),
+                **(
+                    {
+                        "adaptive": {
+                            "rounds_run": adaptive["block"]["rounds_run"],
+                            "stop_reason": adaptive["block"]["stop_reason"],
+                        }
+                    }
+                    if adaptive
+                    else {}
+                ),
             },
             sort_keys=True,
         )
@@ -510,7 +759,8 @@ def _execute(args, known: dict, stop: threading.Event, state: dict) -> int:
     cut_short = judging is not None and any(
         entry["reason"] in ("judge-stopped", "judge-deadline") for entry in judging["entries"]
     )
-    return 0 if result.stop_reason == "completed" and not cut_short else 1
+    adaptive_ended = adaptive is None or adaptive["block"]["stop_reason"] in NORMAL_ENDINGS
+    return 0 if result.stop_reason == "completed" and not cut_short and adaptive_ended else 1
 
 
 def main(argv):
