@@ -5,8 +5,8 @@ Revised on 2026-12-04: the signed authorization record was removed, ceilings may
 overridden only with an explicit argument or variable, and every run writes an audit record
 (see "Revision on 2026-12-04"). This ADR does not authorize sending load to any target. The
 engine, the campaign envelope, the `load_shape` element and the command `interplay assess-load`
-exist. Judging the first send of each probe and adaptive rounds do not, so a run sends load,
-records outcomes and judges nothing. Date: 2026-12-03.
+exist, and so do first-send judging (`--judge`, built 2026-12-04) and opt-in adaptive rounds
+(built 2026-12-04). Date: 2026-12-03.
 
 ## Context
 

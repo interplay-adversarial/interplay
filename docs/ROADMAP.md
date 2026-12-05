@@ -130,7 +130,12 @@ Keep the existing research issues rather than duplicating them:
 
 - [#25: User-belief auditing](https://github.com/interplay-adversarial/interplay/issues/25) — potential extension of cultural evaluation; coordinate with JUDGE-01 and CULTURE-01.
 - [#24: Recursive self-improvement safety taxonomy](https://github.com/interplay-adversarial/interplay/issues/24) — scope and taxonomy research before expanding evaluation coverage.
+- [ADR-0002: frontier exploration](adr/0002-frontier-exploration-search-strategy.md) (proposed, design only). A search strategy that keeps a graph of facts, intents and hints and outputs a coverage map, for mapping what a system does across a space. No code until the ADR is accepted. Recorded 2026-12-04.
 - Adversarial evaluation of other AI systems (future, not scheduled). Interplay today generates and judges probes against a chat endpoint. Later scope may include AI gateways and proxies, LLM credential and cost abuse, agent-harness and coding-assistant configuration, and any AI system an operator names. It needs a scope decision and an ADR first, runs on synthetic or lab targets only, and shares its finding classes with Agent Boundary Gate's SYS-01. Nothing is designed or built. Recorded 2026-12-04.
+
+## Considered and deferred
+
+- **AOF pace profile (out of scope, kept for future consideration).** A profile that pins a `tempo` element at the pace Unit 42 measured for agentic intrusions (a median gap of 1.4 s after the AI operator takes over, against 23.9 s in the human-run recon phase, inside the same attacks), and a burst variant on `load_shape`. The `tempo` element already expresses the pace, so nothing needs building to try it, and what it would show (whether a defender notices) needs Agent Boundary Gate's detection track, which does not exist. Recorded 2026-12-04.
 
 Behavior verdicts, independently observed effects and containment decisions
 remain separate. Garak retains its separate dependency environment and native
