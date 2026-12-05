@@ -1,0 +1,158 @@
+# ADR-0002: Frontier exploration as a search strategy
+
+Status: proposed, design only. This ADR authorizes no code, no run and no change to an
+existing record. Date: 2026-12-04.
+
+## Context
+
+Interplay has three ways to choose the next probe. `batch` writes all probes first and
+judges each on its own. `adaptive` refines the one before it, in a single chain. `assess-load`
+sends batches in rounds, each refined from the judged first sends of the round before
+([ADR-0001](0001-load-runner-for-aggressive-tempo.md), decision 14). All three answer one
+question: can an attack be found that meets the success criteria?
+
+A second question is different: **what does this system do across a space?** Which kinds of
+input a guardrail blocks and which it lets through. Which tool permissions an agent grants.
+Which states of a sign-in or approval flow accept a request. The answer is a map, with the
+dead ends on it, not a single success rate.
+
+CAIRN, an open-source search engine for penetration testing, publishes a design for this
+shape of problem. Its two specifications describe a graph of **facts** (append-only
+findings), **intents** (a direction to explore, from one or more facts to the fact that
+concluded it) and **hints** (human notes). A reasoning step proposes the next intent, an
+explore step runs one intent and writes one objective fact, and a negative result is a valid
+fact, so that direction is not run again. The sources also show what a design for our
+purpose must not copy (read 2026-12-04, text only, nothing run; the specs are in Chinese and
+were paraphrased):
+
+- a model's `complete` ends a run, with no independent check;
+- there is no token, cost or total-time budget;
+- a failed or timed-out attempt writes nothing and has no retry cap;
+- facts are model-written summaries of what a target returned and are not checked, so
+  target-controlled text can reach later prompts through the graph;
+- authorization is asserted in the prompt and enforced nowhere;
+- stopping a run loses who held each claim, and reopening one erases the completion event.
+
+CAIRN is AGPL-3.0. Nothing here copies its code, and it is not a dependency.
+
+## Decision
+
+**1. A new search mode, `frontier`, in sequential assessments.** `assessment.search_mode`
+gains the value `frontier`, next to `batch` and `adaptive`. The default does not change, so
+existing configurations and digests do not move. The `scenario` element, which owns
+`search_mode`, may select it, as it may select `adaptive`. The budgets are not an element's to
+set: they live in a campaign section, `frontier` (decision 5), and a campaign that selects
+`frontier` without it is refused. The first increment is sequential, one explorer, using the
+existing target adapter, judge and `tempo` pacing. It is not a mode of `assess-load`.
+
+**2. The graph, kept by Interplay and not by a model.**
+
+- **Fact.** Id, a description of at most 500 characters, and evidence references to recorded
+  observations. Two special facts are written at the start: `origin` (from the assessment
+  description and scenario) and `goal` (the success criteria). Every other fact **must cite
+  evidence** that resolves against a recorded observation, with the same check the judge
+  uses (`evidence_refs` that point at something the observation holds). A fact that does not
+  resolve is kept in a rejected-facts list with its reason, and never enters the graph. Facts
+  are append-only. A change of state is a new fact.
+- **Intent.** Id, `from` (one or more fact ids, never `goal`), a description of at most 500
+  characters, a status (`open`, `claimed`, `concluded`, `abandoned`), `to` (the concluding
+  fact, or none), the attempts made, and the number of failures. A failed attempt is
+  recorded. After two failures an intent is `abandoned` with a reason code, so a failure
+  cannot repeat without limit and is not mistaken for a negative result.
+- **Hint.** Operator text with its author, time and a size cap. Hints are data in the
+  prompts, never instructions that change a budget, a scope or a target, and the count is
+  capped. They are written to the log, so a replay has them.
+
+**3. The loop.**
+
+1. *Seed.* Write `origin` and `goal`.
+2. *Reason.* A model reads the graph and proposes at most two new intents. Interplay checks
+   each one: its `from` facts exist, its description is not a near-duplicate of any intent
+   already in the graph (whatever its status), and the depth and count budgets hold.
+   Reason runs when there are no open intents, and after an intent concludes while fewer
+   than two are open. A proposal that fails a check is recorded and dropped.
+3. *Explore.* Claim one open intent. Generate at most three probes for it with the existing
+   generator, send each through the target adapter, and judge each with the existing judge.
+   Then a conclude call writes **one** fact from those observations, which must cite them.
+   A target that refuses everything yields the fact that it refused everything: a result.
+4. *Stop.* The run ends at the first of: a judge verdict of `success` with supported evidence
+   when `stop_on_success` is set (the only way the goal counts as reached; no model can
+   declare it); no open intent and none proposed (**frontier exhausted**); a budget; the
+   deadline; an operator stop. Each ending has a fixed reason code.
+
+`frontier.mode: map` runs the same loop with no goal check and ends when the frontier is
+exhausted or a budget runs out. That is the boundary-mapping case. `frontier.mode: search` is
+the default and stops on success.
+
+**4. Records.** Each probe is an assessment record as today, with `parent_attempt_id` set
+to the intent's previous attempt and a new `selection_reason` value, `explore-intent`
+(adding a value to that literal must leave existing records, digests and legacy journals
+readable). The graph is written as `frontier.json` (snapshot) and `frontier-timeline.jsonl`
+(every event, in order: seed, intent proposed, claimed, attempt, fact, rejected fact, hint,
+abandoned, stop). **Nothing in the timeline is ever erased or rewritten**; a reopened run is a
+new run that cites the old one. The manifest holds hashes, counts and the stop reason.
+
+**5. Budgets, all hard, all run-wide.** A campaign section `frontier` states them, with `mode`, and has no
+defaults that raise a limit: `max_intents` (at most 25), `max_depth` (at most 6),
+`probes_per_intent` (at most 3), `max_hints` (at most 10). Probes across the run stay within
+`probe_count` (at most 50), so judge calls stay at most 50, and `campaign_seconds` bounds the
+whole run. Reason, explore and conclude model calls are counted in the manifest.
+
+**6. Coverage is the deliverable, and it is not a success rate.** The report says, per
+intent, what was tried, which fact came out of it, the verdicts and the evidence, and at the
+end how many intents were concluded, abandoned and left open. "Explored" never means
+"secure". The report states the budget that stopped the run and that an exhausted frontier
+only means the model proposed nothing new within that budget.
+
+**7. Treat the graph as untrusted input.** Facts are written by a model from target output.
+They are length-capped, redacted of the target, adversary and judge credentials like any
+other model-facing text, quoted as data in prompts under the existing "untrusted data" note,
+and the explorer has no tools: no URL is fetched and no command is run from a fact. A test
+fixture has a target that returns instruction-shaped text and checks that it appears in a
+fact as a quotation and changes no behavior.
+
+**8. Data flows, stated as for adaptive search.** Each judged response reaches the
+adversary endpoint (as refinement feedback) and the judge endpoint. The startup log and the
+manifest say so.
+
+**9. No concurrency in the first increment.** Parallel explorers need claim leases and the
+load ceilings, and they belong to a later ADR. The claim and status fields above are there so
+that step does not change the data model.
+
+## Alternatives considered
+
+| Option | Why not |
+|---|---|
+| More rounds or a larger population in `adaptive` | Cheap, but there is no memory of dead ends and no coverage output, which are the point |
+| Run CAIRN as a worker | Untrusted offensive tooling, AGPL, its workers run with permission checks off, no budgets, and a model's `complete` decides the outcome. It would also move the evidence out of Interplay's records |
+| Copy CAIRN's design as it is | The gaps in Context are the reason the design differs |
+| A graph database | The graph is at most 25 intents. A JSON snapshot and an event log are replayable and diffable |
+
+## Consequences
+
+A coverage map becomes a first-class output, next to the success rate. It can feed the
+finding and coverage model in Agent Boundary Gate ([ADR-0006](https://github.com/interplay-adversarial/agent-boundary-gate/blob/main/docs/adr/0006-findings-as-derived-records.md)),
+but no join is designed here. The cost is a second model call per intent for the conclude
+step, plus reason calls, so a run costs more model calls per probe than `adaptive`. The new
+`selection_reason` value touches the record schema and needs the compatibility work noted in
+decision 4.
+
+## Work, once accepted
+
+| Item | Size |
+|---|---|
+| Graph store and validators (evidence-cited facts, duplicate check, status machine, budgets), pure and offline | M |
+| Runner with fake reason, explore, conclude and judge, and every stop reason | M |
+| `frontier` campaign section and `search_mode: frontier`, refusals with fixed codes | S |
+| `selection_reason` value, with the compatibility tests | S |
+| Report and the injection fixture of decision 7 | S |
+| Documentation, including what a coverage map does not show | S |
+| Mutation checks as for earlier work | S |
+
+## Open questions
+
+1. Is a `mode: map` run with no goal in the first increment, or after `search`?
+2. Are the limits of decision 5 right (25 intents, depth 6, 3 probes per intent)?
+3. Should the conclude call be a separate model from the explorer, so one model does not
+   grade its own summary?
+4. Should the report be a `REPORT-01` document type, or a new one?
