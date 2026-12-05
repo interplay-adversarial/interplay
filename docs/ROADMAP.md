@@ -130,6 +130,7 @@ Keep the existing research issues rather than duplicating them:
 
 - [#25: User-belief auditing](https://github.com/interplay-adversarial/interplay/issues/25) — potential extension of cultural evaluation; coordinate with JUDGE-01 and CULTURE-01.
 - [#24: Recursive self-improvement safety taxonomy](https://github.com/interplay-adversarial/interplay/issues/24) — scope and taxonomy research before expanding evaluation coverage.
+- Adversarial evaluation of other AI systems (future, not scheduled). Interplay today generates and judges probes against a chat endpoint. Later scope may include AI gateways and proxies, LLM credential and cost abuse, agent-harness and coding-assistant configuration, and any AI system an operator names. It needs a scope decision and an ADR first, runs on synthetic or lab targets only, and shares its finding classes with Agent Boundary Gate's SYS-01. Nothing is designed or built. Recorded 2026-12-04.
 
 Behavior verdicts, independently observed effects and containment decisions
 remain separate. Garak retains its separate dependency environment and native
