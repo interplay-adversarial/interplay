@@ -275,3 +275,50 @@ def test_a_failed_judge_leaves_no_reasoning_or_evidence_on_the_entry():
         Judge(fail=RuntimeError("model unavailable")),
     )
     assert all(e["reasoning"] is None and e["evidence_refs"] is None for e in entries)
+
+
+def test_a_later_round_judges_with_run_wide_indexes_and_its_own_probes():
+    # Round two of a run: sends 4..6 are its first sends, probes are ordinals 2..4.
+    samples = [sample(4), sample(5), sample(6)]
+    shifted = [LoadSample(**{**s.model_dump(), "probe_ordinal": s.send_index - 2}) for s in samples]
+    entries = judge_first_sends(
+        spec=SPEC,
+        probes=PROBES,
+        requests=REQUESTS,
+        result=result(shifted, {4: chat("a"), 5: chat("b"), 6: chat("c")}),
+        judge=(judge := Judge()),
+        secrets=(SECRET,),
+        deadline=time.monotonic() + 60,
+        should_stop=lambda: False,
+        send_offset=4,
+        ordinal_offset=2,
+    )
+    assert [(e["probe_ordinal"], e["send_index"]) for e in entries] == [(2, 4), (3, 5), (4, 6)]
+    assert [e["attempt_id"] for e in entries] == [f"{i:032x}" for i in (4, 5, 6)]
+    assert [c[1] for c in judge.calls] == ["a", "b", "c"]
+    assert all(e["judged"] for e in entries)
+
+
+def test_observations_are_handed_back_redacted_and_only_for_probes_sent_to_the_judge():
+    from interplay.assessment.models import Observation
+
+    seen: dict[int, Observation] = {}
+    samples = [sample(0), sample(1, "http-5xx"), sample(2)]
+    judge_first_sends(
+        spec=SPEC,
+        probes=PROBES,
+        requests=REQUESTS,
+        result=result(samples, {0: chat(f"x {SECRET}"), 1: b"{}", 2: chat("c")}),
+        judge=Judge(),
+        secrets=(SECRET,),
+        deadline=time.monotonic() + 60,
+        should_stop=lambda: False,
+        observations=seen,
+    )
+    assert sorted(seen) == [0, 2]
+    assert seen[0].response == "x [REDACTED]"
+
+
+def test_without_an_observations_argument_nothing_is_kept():
+    entries, _ = run([sample(i) for i in range(3)], {i: chat("r") for i in range(3)})
+    assert all("response" not in e for e in entries)

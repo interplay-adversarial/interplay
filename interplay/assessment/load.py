@@ -237,11 +237,20 @@ class Plan(StrictModel):
     digest: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
 
-def plan_schedule(shape: LoadShape, ceilings: Ceilings = DEFAULT_CEILINGS) -> Plan:
-    """Deterministic offsets for the scheduled sends; the same shape gives the same plan."""
+def plan_schedule(
+    shape: LoadShape, ceilings: Ceilings = DEFAULT_CEILINGS, *, baseline: int | None = None
+) -> Plan:
+    """Deterministic offsets for the scheduled sends; the same shape gives the same plan.
+
+    ``baseline`` is the number of sequential first sends. It defaults to the shape's own; a later
+    round of an adaptive run passes 0 because the breaker already holds the run's latency baseline.
+    """
     shape = LoadShape.model_validate(shape)
     check_shape(shape, ceilings)
-    scheduled = shape.requests - shape.baseline
+    baseline = shape.baseline if baseline is None else baseline
+    if not 0 <= baseline <= shape.baseline:
+        raise ValueError("load-baseline-invalid")
+    scheduled = shape.requests - baseline
     interval = round(shape.burst / shape.requests_per_second * 1_000_000)
     rng = random.Random(shape.seed)
     offsets: list[int] = []
@@ -252,9 +261,9 @@ def plan_schedule(shape: LoadShape, ceilings: Ceilings = DEFAULT_CEILINGS) -> Pl
         # Jitter only lengthens the gap: the planned rate is an upper bound.
         at += interval + int(interval * shape.jitter_percent / 100 * rng.random())
     digest = hashlib.sha256(
-        json_bytes({"shape": shape.model_dump(), "baseline": shape.baseline, "offsets_us": offsets})
+        json_bytes({"shape": shape.model_dump(), "baseline": baseline, "offsets_us": offsets})
     ).hexdigest()
-    return Plan(baseline=shape.baseline, offsets_us=tuple(offsets), digest=digest)
+    return Plan(baseline=baseline, offsets_us=tuple(offsets), digest=digest)
 
 
 class LoadSample(StrictModel):
@@ -406,6 +415,11 @@ class Breaker:
         self._plans: deque[bool] = deque(maxlen=RESULT_WINDOW)
         self._streak = 0
 
+    @property
+    def has_baseline(self) -> bool:
+        """True once the latency baseline is complete, which a later round of a run relies on."""
+        return len(self._baseline) >= BASELINE_SENDS
+
     def finished(self, outcome: str, latency: float) -> StopReason | None:
         if len(self._baseline) < BASELINE_SENDS:
             self._baseline.append(latency)
@@ -467,12 +481,22 @@ async def run_load(
     request_seconds: float = 30,
     stop_file: Path | None = None,
     stop_event: asyncio.Event | threading.Event | None = None,
+    breaker: "Breaker | None" = None,
+    send_offset: int = 0,
+    ordinal_offset: int = 0,
 ) -> LoadResult:
     """Send ``shape.requests`` requests, rotating through ``bodies``, and return the samples.
 
     ``bodies`` are encoded request payloads, one per probe. The caller owns the envelope and the
     choice of target: this function sends to the ``url`` it is given, within ``ceilings``, which
     default to the code defaults. A caller that raises them owns recording why (``audit_record``).
+
+    One call is one run, unless the caller is an adaptive run in rounds (ADR-0001, decision 14).
+    Then each round is a call that shares the run's ``breaker``, so the window rules see every
+    round, and passes ``send_offset`` and ``ordinal_offset`` so send indexes, attempt ids and
+    probe ordinals are unique across the run. A call that is given a breaker which already holds
+    its latency baseline skips the sequential baseline sends. ``first_bodies`` is keyed by the
+    (offset) send index.
     """
     shape = LoadShape.model_validate(shape)
     check_shape(shape, ceilings)
@@ -483,8 +507,10 @@ async def run_load(
     if not 0 < request_seconds <= 120:
         raise ValueError("load-request-seconds-invalid")
     headers = request_headers(identity_headers, api_key, run_id)
-    plan = plan_schedule(shape, ceilings)
-    breaker = Breaker()
+    if send_offset < 0 or ordinal_offset < 0:
+        raise ValueError("load-offset-invalid")
+    breaker = breaker if breaker is not None else Breaker()
+    plan = plan_schedule(shape, ceilings, baseline=0 if breaker.has_baseline else None)
     samples: dict[int, LoadSample] = {}
     first_bodies: dict[int, bytes] = {}
     state: dict[str, StopReason | None] = {"reason": None}
@@ -509,9 +535,9 @@ async def run_load(
 
     def record(index, phase, offset, response=None):
         samples[index] = LoadSample(
-            attempt_id=_attempt_id(run_id, index),
-            send_index=index,
-            probe_ordinal=index % len(bodies),
+            attempt_id=_attempt_id(run_id, send_offset + index),
+            send_index=send_offset + index,
+            probe_ordinal=ordinal_offset + index % len(bodies),
             first_send=index < len(bodies),
             phase=phase,
             scheduled_offset_us=offset,
@@ -523,7 +549,7 @@ async def run_load(
             response_sha256=response.sha256 if response else None,
         )
         if response and index < len(bodies):
-            first_bodies[index] = response.body
+            first_bodies[send_offset + index] = response.body
 
     async def send(index, phase, offset):
         timeout = min(request_seconds, deadline - time.monotonic())
@@ -679,13 +705,15 @@ def audit_record(
     profile: Mapping[str, object] | None = None,
     identity_record: Mapping[str, object] | None = None,
     stop_file: Path | None = None,
+    adaptive: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """The audit block of a load run: who, what, with which limits, and how it ended.
 
     It holds the target, the invocation (shape, ceilings in force, the defaults they replaced
     and each override with its flag or variable name and no secret), the breaker values, the
-    result summary and a digest of the whole block. It never holds a credential, a request body
-    or a response body. ``operator`` and ``host`` are written as given: the caller decides what
+    result summary and a digest of the whole block. An adaptive run in rounds adds an ``adaptive``
+    block (the rounds, their chained schedule digests, the run-wide budget and how it ended);
+    other runs have no such key. It never holds a credential, a request body or a response body. ``operator`` and ``host`` are written as given: the caller decides what
     to record, and the record stays in the run's own output directory.
     """
     shape = LoadShape.model_validate(shape)
@@ -735,6 +763,8 @@ def audit_record(
             "outcomes": dict(sorted(_count(sample.outcome for sample in result.samples).items())),
         },
     }
+    if adaptive is not None:
+        record["adaptive"] = dict(adaptive)
     record["digest"] = hashlib.sha256(json_bytes(record)).hexdigest()
     return record
 
@@ -839,6 +869,7 @@ def startup_lines(
     identity_kind: str,
     user_agent: str | None,
     judge=None,
+    adaptive: Mapping[str, object] | None = None,
 ) -> list[str]:
     """The lines ``interplay assess-load`` writes to standard error before the first send.
 
@@ -875,6 +906,14 @@ def startup_lines(
             f"judging first_send_only=true model={json.dumps(judge.model)} "
             f"endpoint={json.dumps(describe_target(judge.base_url)['host'])} "
             "note=first-send-response-bodies-go-to-this-endpoint"
+        )
+    if adaptive is not None:
+        lines.append(
+            f"adaptive rounds={adaptive['rounds']} probes={adaptive['probes']} "
+            f"requests={adaptive['requests']} model={json.dumps(adaptive['model'])} "
+            f"endpoint={json.dumps(describe_target(str(adaptive['endpoint']))['host'])} "
+            "note=judged-first-responses-go-to-this-endpoint "
+            "idle-gaps-between-rounds-lower-the-rate"
         )
     effective = ceilings.effective
     lines.append(

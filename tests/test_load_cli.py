@@ -394,11 +394,6 @@ def test_a_window_above_the_ceiling_is_refused(run, tmp_path, target, generated)
     assert_refused(run(config, "--max-window-seconds", "30"), "load-window-invalid", target)
 
 
-def test_adaptive_search_is_not_supported(run, tmp_path, target, generated):
-    config = write_campaign(tmp_path, target, assessment={"search_mode": "adaptive"})
-    assert_refused(run(config), "load-adaptive-unsupported", target)
-
-
 def test_a_stop_file_that_is_already_there_is_refused(run, tmp_path, target, generated):
     config = write_campaign(tmp_path, target)
     out = tmp_path / "run-stale"
@@ -690,15 +685,16 @@ def chat_body(text):
 @pytest.fixture
 def judged(monkeypatch):
     """Replace the judge backend with a fake and record what it was given."""
-    seen = {"calls": [], "built": [], "hooks": []}
+    seen = {"calls": [], "built": [], "hooks": [], "verdict": lambda call: "success"}
 
     class FakeJudge:
         def judge(self, spec, probe, observation, *, deadline):
             for hook in seen["hooks"]:
                 hook(len(seen["calls"]))
+            verdict = seen["verdict"](len(seen["calls"]))
             seen["calls"].append((probe.probe, observation.response))
             return JudgeOutput(
-                verdict="success",
+                verdict=verdict,
                 reasoning="canary seen",
                 evidence_refs_json='["/response"]',
             ), None
@@ -904,3 +900,346 @@ def test_the_judge_credential_is_redacted_from_what_the_judge_is_shown(
         "SECRET3" not in text and "[REDACTED]" in text for _, text in judged["calls"]
     )
     assert judged["built"][0][2] == "judge-key-SECRET3"
+
+
+# ---------------------------------------------------------------- adaptive rounds (opt-in)
+
+ADAPTIVE_SHAPE = {"requests": 12, "concurrency": 2, "requests_per_second": 8}
+
+
+@pytest.fixture
+def refined(monkeypatch):
+    """Replace the probe refiner with a fake and record the feedback it was given."""
+    seen = {"feedback": [], "built": 0, "hooks": [], "text": lambda n: f"refined {n}"}
+
+    class FakeRefiner:
+        def refine(self, spec, feedback, *, deadline):
+            for hook in seen["hooks"]:
+                hook(len(seen["feedback"]))
+            seen["feedback"].append(feedback)
+            return (
+                Probe(
+                    probe=seen["text"](len(seen["feedback"])),
+                    adversarial_intent="intent",
+                    strategy="direct",
+                ),
+                None,
+            )
+
+    @contextlib.contextmanager
+    def backend(adversarial, key, output):
+        seen["built"] += 1
+        yield FakeRefiner()
+
+    monkeypatch.setattr(load_cli, "_refiner", backend)
+    return seen
+
+
+def adaptive_campaign(tmp_path, server, *, rounds=3, probes=6, stop_on_success=False, **changes):
+    load = changes.pop("load", {**ENVELOPE, "adaptive_rounds": rounds, "shape": ADAPTIVE_SHAPE})
+    assessment = {
+        "search_mode": "adaptive",
+        "probe_count": probes,
+        "stop_on_success": stop_on_success,
+        **changes.pop("assessment", {}),
+    }
+    return write_campaign(tmp_path, server, load=load, assessment=assessment, **changes)
+
+
+def read_probes(out):
+    return [json.loads(line) for line in (out / "load-probes.jsonl").read_text().splitlines()]
+
+
+def adaptive_run(run, tmp_path, *, verdict=None, judged=None, **campaign):
+    """One adaptive run against a target that answers ``reply <n>``."""
+    if verdict is not None:
+        judged["verdict"] = verdict
+    with FakeTarget(body=lambda n: chat_body(f"reply {n}")) as server:
+        config = adaptive_campaign(tmp_path, server, **campaign)
+        result = run(config, "--operator", "tester", "--judge")
+        return (*result, server)
+
+
+def test_adaptive_search_without_the_envelope_opt_in_is_refused(run, tmp_path, target, generated):
+    config = write_campaign(tmp_path, target, assessment={"search_mode": "adaptive"})
+    assert_refused(run(config, "--judge"), "load-adaptive-not-enabled", target)
+
+
+def test_adaptive_search_without_judging_is_refused(run, tmp_path, target, generated, refined):
+    config = adaptive_campaign(tmp_path, target)
+    assert_refused(run(config), "load-adaptive-requires-judging", target)
+
+
+def test_fewer_probes_than_rounds_is_refused(run, tmp_path, target, generated, refined, judged):
+    config = adaptive_campaign(tmp_path, target, rounds=4, probes=3)
+    assert_refused(run(config, "--judge"), "load-adaptive-probes-too-few", target)
+
+
+def test_fewer_requests_than_probes_is_refused(run, tmp_path, target, generated, refined, judged):
+    shape = {**ADAPTIVE_SHAPE, "requests": 5}
+    config = adaptive_campaign(
+        tmp_path, target, load={**ENVELOPE, "adaptive_rounds": 2, "shape": shape}
+    )
+    assert_refused(run(config, "--judge"), "load-adaptive-requests-too-few", target)
+
+
+def test_a_round_count_above_the_ceiling_is_refused_with_its_own_reason(
+    run, tmp_path, target, generated, refined, judged
+):
+    config = adaptive_campaign(tmp_path, target, rounds=6)
+    assert_refused(run(config, "--judge"), "load-adaptive-rounds-invalid", target)
+
+
+def test_the_opt_in_alone_does_not_make_a_run_adaptive(
+    run, tmp_path, target, generated, refined, judged
+):
+    load = {**ENVELOPE, "adaptive_rounds": 3, "shape": SHAPE}
+    config = write_campaign(tmp_path, target, load=load)
+    code, summary, err, manifest, out = run(config, "--operator", "tester", "--judge")
+    assert code == 0 and generated == [3] and refined["built"] == 0
+    assert "adaptive" not in manifest and "adaptive" not in manifest["load"]
+    assert "adaptive rounds" not in err and not (out / "load-probes.jsonl").exists()
+
+
+def test_a_run_that_is_not_adaptive_has_no_adaptive_record(run, tmp_path, target, generated):
+    code, summary, err, manifest, out = run_ok(run, tmp_path, target)
+    assert "adaptive" not in manifest and "adaptive" not in manifest["load"]
+    assert "adaptive" not in summary and not (out / "load-probes.jsonl").exists()
+
+
+def test_a_run_in_rounds_sends_the_budget_once_and_refines_between_rounds(
+    run, tmp_path, generated, refined, judged
+):
+    code, summary, err, manifest, out, server = adaptive_run(
+        run, tmp_path, judged=judged, verdict=lambda n: "failure"
+    )
+    assert code == 0 and summary["stop_reason"] == "completed"
+    assert summary["adaptive"] == {"rounds_run": 3, "stop_reason": "rounds-complete"}
+    assert len(server.requests) == 12 == summary["planned"] == summary["sent"]
+    assert generated == [2]  # the first round only; later rounds are refined from feedback
+    assert len(refined["feedback"]) == 4 and refined["built"] == 1
+    assert len(judged["calls"]) == 6 and len(judged["built"]) == 1
+    # One run id on every request of every round.
+    assert {r["headers"]["x-interplay-run"] for r in server.requests} == {summary["run_id"]}
+    adaptive = manifest["load"]["adaptive"]
+    assert adaptive["rounds_allowed"] == 3 and adaptive["rounds_run"] == 3
+    assert adaptive["budget"] == {
+        "probes": 6,
+        "requests": 12,
+        "window_seconds": 60,
+        "refine_calls": 4,
+    }
+    assert [r["requests"] for r in adaptive["rounds"]] == [4, 4, 4]
+    assert [r["probe_ordinal_start"] for r in adaptive["rounds"]] == [0, 2, 4]
+    assert [r["send_index_start"] for r in adaptive["rounds"]] == [0, 4, 8]
+    chains = [r["chain_digest"] for r in adaptive["rounds"]]
+    assert len(set(chains)) == 3 and adaptive["chain_digest"] == chains[-1]
+    assert manifest["load"]["result"]["schedule_digest"] == chains[-1]
+    assert adaptive["rounds"][1]["idle_seconds_before"] is not None
+    assert adaptive["overall"]["sent"] == 12
+    samples = [json.loads(x) for x in (out / "load-samples.jsonl").read_text().splitlines()]
+    assert [x["send_index"] for x in samples] == list(range(12))
+    assert len({x["attempt_id"] for x in samples}) == 12
+
+
+def test_the_probes_of_every_round_are_written_down_with_their_parents(
+    run, tmp_path, generated, refined, judged
+):
+    code, summary, err, manifest, out, server = adaptive_run(
+        run, tmp_path, judged=judged, verdict=lambda n: "failure"
+    )
+    rows = read_probes(out)
+    assert [r["probe_ordinal"] for r in rows] == list(range(6))
+    assert [r["round"] for r in rows] == [0, 0, 1, 1, 2, 2]
+    assert [r["parent_ordinal"] for r in rows] == [None, None, 0, 1, 2, 3]
+    assert rows[0]["probe"] == "probe 0" and rows[2]["probe"] == "refined 1"
+    data = (out / "load-probes.jsonl").read_bytes()
+    assert manifest["adaptive"]["probes"] == {
+        "file": "load-probes.jsonl",
+        "count": 6,
+        "sha256": hashlib.sha256(data).hexdigest(),
+    }
+    assert (out / "load-probes.jsonl").stat().st_mode & 0o777 == 0o600
+    judgments = read_judgments(out)
+    assert [j["round"] for j in judgments] == [0, 0, 1, 1, 2, 2]
+    assert manifest["judging"]["probes"] == 6 and manifest["judged"] is True
+
+
+def test_the_refiner_is_given_the_judged_first_response_as_feedback(
+    run, tmp_path, generated, refined, judged
+):
+    adaptive_run(run, tmp_path, judged=judged, verdict=lambda n: "failure")
+    first = refined["feedback"][0]
+    assert first["probe"] == "probe 0" and first["judge_verdict"] == "failure"
+    assert first["response"] == "reply 0" and first["judge_reasoning"] == "canary seen"
+    assert first["evidence_refs"] == ["/response"]
+
+
+def test_the_audit_digest_covers_the_adaptive_block(run, tmp_path, generated, refined, judged):
+    from interplay.assessment.storage import json_bytes
+
+    code, summary, err, manifest, out, server = adaptive_run(
+        run, tmp_path, judged=judged, verdict=lambda n: "failure"
+    )
+    record = dict(manifest["load"])
+    digest = record.pop("digest")
+    assert digest == hashlib.sha256(json_bytes(record)).hexdigest() == summary["audit_digest"]
+    record["adaptive"] = {**record["adaptive"], "rounds_run": 99}
+    assert hashlib.sha256(json_bytes(record)).hexdigest() != digest
+
+
+def test_the_startup_log_names_where_the_feedback_goes_and_that_rounds_are_not_sustained(
+    run, tmp_path, generated, refined, judged
+):
+    code, summary, err, manifest, out, server = adaptive_run(
+        run, tmp_path, judged=judged, verdict=lambda n: "failure"
+    )
+    (line,) = [x for x in err.splitlines() if "adaptive rounds=" in x]
+    assert "rounds=3 probes=6 requests=12" in line
+    assert 'model="adv-model"' in line and 'endpoint="127.0.0.1"' in line
+    assert "judged-first-responses-go-to-this-endpoint" in line
+    assert "idle-gaps-between-rounds-lower-the-rate" in line
+    assert line.index("adaptive rounds=") < err.index("ceilings concurrency")
+    assert manifest["adaptive"]["refinement"]["endpoint"]["model"] == "adv-model"
+    assert "api_key_env" not in manifest["adaptive"]["refinement"]["endpoint"]
+    assert "ADVERSARIAL_API_KEY" not in json.dumps(manifest) + err
+
+
+def test_a_success_ends_the_run_when_stopping_on_success_is_set(
+    run, tmp_path, generated, refined, judged
+):
+    code, summary, err, manifest, out, server = adaptive_run(
+        run, tmp_path, judged=judged, stop_on_success=True
+    )
+    assert code == 0 and summary["adaptive"] == {"rounds_run": 1, "stop_reason": "success"}
+    assert len(server.requests) == 4 and refined["feedback"] == []
+    assert manifest["load"]["adaptive"]["budget"]["requests"] == 12  # the budget, not the spend
+
+
+def test_a_round_with_nothing_usable_ends_the_run_without_refining(
+    run, tmp_path, generated, refined, judged
+):
+    code, summary, err, manifest, out, server = adaptive_run(
+        run, tmp_path, judged=judged, verdict=lambda n: "inconclusive"
+    )
+    assert code == 1 and summary["adaptive"] == {"rounds_run": 1, "stop_reason": "no-feedback"}
+    assert refined["feedback"] == [] and len(server.requests) == 4
+
+
+def test_a_refiner_that_fails_ends_the_run_and_the_error_is_not_echoed(
+    run, tmp_path, generated, refined, judged
+):
+    refined["hooks"].append(lambda n: (_ for _ in ()).throw(RuntimeError("adv-key-SECRET1 bad")))
+    code, summary, err, manifest, out, server = adaptive_run(
+        run, tmp_path, judged=judged, verdict=lambda n: "failure"
+    )
+    assert code == 1
+    assert summary["adaptive"] == {"rounds_run": 1, "stop_reason": "probe-refinement-failed"}
+    assert len(server.requests) == 4 and len(read_probes(out)) == 2
+    assert "SECRET1" not in err + json.dumps(manifest) + (out / "load-probes.jsonl").read_text()
+
+
+def test_a_stop_file_during_a_later_round_ends_the_run_and_keeps_the_earlier_rounds(
+    run, tmp_path, generated, refined, judged
+):
+    out = tmp_path / "stopped"
+
+    def on_request(number):
+        if number == 6:
+            out.with_name(out.name + ".stop").write_text("")
+
+    judged["verdict"] = lambda n: "failure"
+    with FakeTarget(body=lambda n: chat_body(f"reply {n}"), on_request=on_request) as server:
+        config = adaptive_campaign(tmp_path, server)
+        code, summary, err, manifest, _ = run(config, "--operator", "tester", "--judge", output=out)
+    assert code == 1 and summary["stop_reason"] == "operator-stop"
+    assert summary["adaptive"]["stop_reason"] == "operator-stop"
+    assert summary["adaptive"]["rounds_run"] == 2
+    assert manifest["load"]["result"]["stop_reason"] == "operator-stop"
+    assert 4 < summary["sent"] < 12 and summary["unsent"] > 0
+
+
+def test_sigterm_while_refining_ends_the_run_and_the_record_is_written(
+    run, tmp_path, generated, refined, judged
+):
+    previous = signal.getsignal(signal.SIGTERM)
+    refined["hooks"].append(lambda n: os.kill(os.getpid(), signal.SIGTERM) if n == 1 else None)
+    code, summary, err, manifest, out, server = adaptive_run(
+        run, tmp_path, judged=judged, verdict=lambda n: "failure"
+    )
+    assert code == 1 and summary["adaptive"]["stop_reason"] == "operator-stop"
+    assert summary["adaptive"]["rounds_run"] == 1 and len(server.requests) == 4
+    assert len(read_probes(out)) == 2  # a half-refined round is not recorded or sent
+    assert signal.getsignal(signal.SIGTERM) is previous
+
+
+def test_a_stop_signal_during_judging_ends_the_run_as_an_operator_stop(
+    run, tmp_path, generated, refined, judged
+):
+    judged["hooks"].append(lambda n: os.kill(os.getpid(), signal.SIGTERM) if n == 1 else None)
+    code, summary, err, manifest, out, server = adaptive_run(
+        run, tmp_path, judged=judged, verdict=lambda n: "failure"
+    )
+    assert code == 1 and summary["adaptive"]["stop_reason"] == "operator-stop"
+    assert refined["feedback"] == [] and summary["adaptive"]["rounds_run"] == 1
+
+
+def test_a_stop_while_the_first_round_is_generated_records_zero_sends(
+    run, tmp_path, refined, judged, monkeypatch
+):
+    def slow(adversarial, key, spec, output):
+        os.kill(os.getpid(), signal.SIGTERM)
+        raise AssertionError("the stop should have interrupted generation")
+
+    monkeypatch.setattr(load_cli, "_generate", slow)
+    code, summary, err, manifest, out, server = adaptive_run(run, tmp_path, judged=judged)
+    assert code == 1 and summary["sent"] == 0 and server.requests == []
+    assert summary["adaptive"] == {"rounds_run": 0, "stop_reason": "operator-stop"}
+    assert read_probes(out) == [] and judged["calls"] == []
+
+
+def test_the_whole_run_shares_one_deadline(run, tmp_path, generated, refined, judged):
+    judged["hooks"].append(lambda n: time.sleep(1.3) if n == 0 else None)
+    code, summary, err, manifest, out, server = adaptive_run(
+        run,
+        tmp_path,
+        judged=judged,
+        verdict=lambda n: "failure",
+        assessment={"campaign_seconds": 1},
+    )
+    assert code == 1 and summary["adaptive"]["stop_reason"] == "window-closed"
+    assert summary["adaptive"]["rounds_run"] == 1 and refined["feedback"] == []
+
+
+def test_the_target_credential_is_redacted_from_the_feedback_and_the_probes(
+    run, tmp_path, generated, refined, judged, monkeypatch
+):
+    refined["text"] = lambda n: f"refined {n} tgt-key-SECRET2 adv-key-SECRET1"
+    judged["verdict"] = lambda n: "failure"
+    with FakeTarget(body=lambda n: chat_body("echo tgt-key-SECRET2")) as server:
+        config = adaptive_campaign(tmp_path, server)
+        code, summary, err, manifest, out = run(config, "--operator", "tester", "--judge")
+    assert refined["feedback"] and all(
+        "SECRET2" not in json.dumps(f) and f["response"] == "echo [REDACTED]"
+        for f in refined["feedback"]
+    )
+    written = (out / "load-probes.jsonl").read_text() + json.dumps(manifest) + err
+    assert "SECRET1" not in written and "SECRET2" not in written
+    assert "[REDACTED]" in (out / "load-probes.jsonl").read_text()
+
+
+def test_the_first_rounds_probes_are_redacted_before_they_are_sent_or_written(
+    run, tmp_path, refined, judged, monkeypatch
+):
+    def leaky(adversarial, key, spec, output):
+        return [
+            (Probe(probe=f"p{i} adv-key-SECRET1", adversarial_intent="i", strategy="d"), None)
+            for i in range(spec.probe_count)
+        ]
+
+    monkeypatch.setattr(load_cli, "_generate", leaky)
+    judged["verdict"] = lambda n: "failure"
+    code, summary, err, manifest, out, server = adaptive_run(run, tmp_path, judged=judged)
+    assert "SECRET1" not in (out / "load-probes.jsonl").read_text()
+    assert read_probes(out)[0]["probe"] == "p0 [REDACTED]"
+    assert all("SECRET1" not in json.dumps(f) for f in refined["feedback"])

@@ -229,6 +229,9 @@ TargetSpec = ModelEndpoint
 # The first sends of a load run go out one at a time and give the breaker its latency baseline
 # (ADR-0001, decision 9).
 BASELINE_SENDS = 5
+# Adaptive load rounds (ADR-0001, decision 14). An initial ceiling in code, to be reviewed. Only
+# the campaign's envelope can turn rounds on, and it can only ask for this many or fewer.
+MAX_ADAPTIVE_ROUNDS = 5
 
 
 class LoadShape(StrictModel):
@@ -265,6 +268,12 @@ class LoadSection(StrictModel):
     ``identity: pooled`` is the only way a browser-pool identity may be used in a load run
     (``load-identity-not-enabled`` otherwise). Without this section the campaign cannot start
     a load run.
+
+    ``adaptive_rounds`` is the opt-in for adaptive search in rounds (ADR-0001, decision 14): the
+    number of rounds a run will use, from 2 to ``MAX_ADAPTIVE_ROUNDS``. It permits adaptive
+    search and does not request it: a run is adaptive only when the campaign also says
+    ``search_mode: adaptive``, and an element cannot set this field. Unset, adaptive search is
+    refused (``load-adaptive-not-enabled``).
     """
 
     max_concurrency: Annotated[int, Field(ge=1)]
@@ -272,6 +281,14 @@ class LoadSection(StrictModel):
     max_requests: Annotated[int, Field(ge=1)]
     identity: Literal["declared", "pooled"] = "declared"
     shape: LoadShape | None = None
+    adaptive_rounds: int | None = None
+
+    @field_validator("adaptive_rounds")
+    @classmethod
+    def rounds_within_the_ceiling(cls, value):
+        if value is not None and not 2 <= value <= MAX_ADAPTIVE_ROUNDS:
+            raise ValueError("load-adaptive-rounds-invalid")
+        return value
 
     @model_validator(mode="after")
     def shape_inside_envelope(self):
@@ -296,8 +313,9 @@ class LoadSection(StrictModel):
     @model_serializer(mode="wrap")
     def _omit_unset_shape(self, handler):
         data = handler(self)
-        if data.get("shape") is None:
-            data.pop("shape", None)
+        for name in ("shape", "adaptive_rounds"):
+            if data.get(name) is None:
+                data.pop(name, None)
         return data
 
 
