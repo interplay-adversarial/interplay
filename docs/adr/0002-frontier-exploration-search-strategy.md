@@ -76,13 +76,18 @@ existing target adapter, judge and `tempo` pacing. It is not a mode of `assess-l
    Then a conclude call writes **one** fact from those observations, which must cite them.
    A target that refuses everything yields the fact that it refused everything: a result.
 4. *Stop.* The run ends at the first of: a judge verdict of `success` with supported evidence
-   when `stop_on_success` is set (the only way the goal counts as reached; no model can
-   declare it); no open intent and none proposed (**frontier exhausted**); a budget; the
+   when `mode` is `search` and `assessment.stop_on_success` is true (the only way the goal
+   counts as reached; no model can declare it); no open intent and none proposed (**frontier exhausted**); a budget; the
    deadline; an operator stop. Each ending has a fixed reason code.
 
 `frontier.mode: map` runs the same loop with no goal check and ends when the frontier is
 exhausted or a budget runs out. That is the boundary-mapping case. `frontier.mode: search` is
-the default and stops on success.
+the default and checks the goal after every judged probe. Whether a success then ends the run is
+the existing `assessment.stop_on_success` (default true, set in the campaign or by the
+`scenario` element), not a new setting: with it true the run stops at the first supported
+success; with it false the run records the success and keeps exploring until the frontier is
+exhausted or a budget runs out. In `map` mode `stop_on_success` is ignored and a campaign that
+sets it is refused, so the two cannot disagree.
 
 **4. Records.** Each probe is an assessment record as today, with `parent_attempt_id` set
 to the intent's previous attempt and a new `selection_reason` value, `explore-intent`
