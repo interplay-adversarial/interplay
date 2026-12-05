@@ -130,7 +130,7 @@ Keep the existing research issues rather than duplicating them:
 
 - [#25: User-belief auditing](https://github.com/interplay-adversarial/interplay/issues/25) — potential extension of cultural evaluation; coordinate with JUDGE-01 and CULTURE-01.
 - [#24: Recursive self-improvement safety taxonomy](https://github.com/interplay-adversarial/interplay/issues/24) — scope and taxonomy research before expanding evaluation coverage.
-- [ADR-0002: frontier exploration](adr/0002-frontier-exploration-search-strategy.md) (proposed, design only). A search strategy that keeps a graph of facts, intents and hints and outputs a coverage map, for mapping what a system does across a space. No code until the ADR is accepted. Recorded 2026-12-04.
+- [ADR-0002: frontier exploration](adr/0002-frontier-exploration-search-strategy.md) (accepted 2026-12-04, not built). A search strategy that keeps a graph of facts, intents and hints and outputs a coverage map, for mapping what a system does across a space. First increment: sequential `search` mode, budgets as defaults, optional separate conclude model, coverage section in the existing report. `map` mode follows. Building it needs a go.
 - Adversarial evaluation of other AI systems (future, not scheduled). Interplay today generates and judges probes against a chat endpoint. Later scope may include AI gateways and proxies, LLM credential and cost abuse, agent-harness and coding-assistant configuration, and any AI system an operator names. It needs a scope decision and an ADR first, runs on synthetic or lab targets only, and shares its finding classes with Agent Boundary Gate's SYS-01. Nothing is designed or built. Recorded 2026-12-04.
 
 ## Considered and deferred

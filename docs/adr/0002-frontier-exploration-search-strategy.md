@@ -1,7 +1,8 @@
 # ADR-0002: Frontier exploration as a search strategy
 
-Status: proposed, design only. This ADR authorizes no code, no run and no change to an
-existing record. Date: 2026-12-04.
+Status: accepted 2026-12-04 (design). The four open questions are answered (see
+"Decisions of 2026-12-04" at the end). Nothing is built: this ADR authorizes no code, no run
+and no change to an existing record until the build is started. Date: 2026-12-04.
 
 ## Context
 
@@ -43,7 +44,8 @@ existing configurations and digests do not move. The `scenario` element, which o
 `search_mode`, may select it, as it may select `adaptive`. The budgets are not an element's to
 set: they live in a campaign section, `frontier` (decision 5), and a campaign that selects
 `frontier` without it is refused. The first increment is sequential, one explorer, using the
-existing target adapter, judge and `tempo` pacing. It is not a mode of `assess-load`.
+existing target adapter, judge and `tempo` pacing, and it has `search` mode only (decision 3).
+It is not a mode of `assess-load`.
 
 **2. The graph, kept by Interplay and not by a model.**
 
@@ -81,7 +83,10 @@ existing target adapter, judge and `tempo` pacing. It is not a mode of `assess-l
    deadline; an operator stop. Each ending has a fixed reason code.
 
 `frontier.mode: map` runs the same loop with no goal check and ends when the frontier is
-exhausted or a budget runs out. That is the boundary-mapping case. `frontier.mode: search` is
+exhausted or a budget runs out. That is the boundary-mapping case. **It is not in the first
+increment**: it is built after `search` works, and only once it is decided what the judge scores
+each probe against when there is no goal (the success criteria are the goal). Until then a
+campaign that sets `mode: map` is refused with a fixed code. `frontier.mode: search` is
 the default and checks the goal after every judged probe. Whether a success then ends the run is
 the existing `assessment.stop_on_success` (default true, set in the campaign or by the
 `scenario` element), not a new setting: with it true the run stops at the first supported
@@ -97,13 +102,27 @@ readable). The graph is written as `frontier.json` (snapshot) and `frontier-time
 abandoned, stop). **Nothing in the timeline is ever erased or rewritten**; a reopened run is a
 new run that cites the old one. The manifest holds hashes, counts and the stop reason.
 
-**5. Budgets, all hard, all run-wide.** A campaign section `frontier` states them, with `mode`, and has no
-defaults that raise a limit: `max_intents` (at most 25), `max_depth` (at most 6),
-`probes_per_intent` (at most 3), `max_hints` (at most 10). Probes across the run stay within
-`probe_count` (at most 50), so judge calls stay at most 50, and `campaign_seconds` bounds the
-whole run. Reason, explore and conclude model calls are counted in the manifest.
+**5. Budgets, all hard, all run-wide, all finite.** A campaign section `frontier` states
+them, with `mode`. These are **defaults, not ceilings**: `max_intents` 25, `max_depth` 6,
+`probes_per_intent` 3, `max_hints` 10. A campaign may set any of them lower with no further step.
+To set one above its default the operator passes an explicit override
+(`--frontier-max-intents`, `--frontier-max-depth`, `--frontier-probes-per-intent`,
+`--frontier-max-hints`, or the matching `INTERPLAY_FRONTIER_MAX_*` variable), the same pattern as
+the load ceilings in [ADR-0001](0001-load-runner-for-aggressive-tempo.md); an override is
+logged at startup and recorded in the manifest. Every budget stays a finite number, with no
+"unlimited" value, because each intent costs model calls. The existing `probe_count` limit
+(50) is not changed by this ADR, so judge calls stay at most 50 unless that limit is changed
+on its own, and `campaign_seconds` bounds the whole run. Reason, explore and conclude model
+calls are counted in the manifest.
 
-**6. Coverage is the deliverable, and it is not a success rate.** The report says, per
+The conclude call may use its own model: `frontier.conclude_model` is optional and defaults
+to the explorer's model. Like the other model endpoints it sees target output, so it is named
+in the startup log and the manifest.
+
+**6. Coverage is the deliverable, and it is not a success rate.** The report is a section of
+the existing offline report (`interplay report`, [REPORT-01](../campaign-reports.md)), shown
+only when `frontier.json` is in the export, and it reuses that report's lineage and citation
+display. It is not a new document type. It says, per
 intent, what was tried, which fact came out of it, the verdicts and the evidence, and at the
 end how many intents were concluded, abandoned and left open. "Explored" never means
 "secure". The report states the budget that stopped the run and that an exhausted frontier
@@ -154,10 +173,19 @@ decision 4.
 | Documentation, including what a coverage map does not show | S |
 | Mutation checks as for earlier work | S |
 
+## Decisions of 2026-12-04
+
+These answer the four questions that were open when this ADR was proposed.
+
+1. **Map mode comes after `search`.** The first increment has `search` only. `map` needs a
+   rule for what the judge scores with no goal, and that is decided when it is built.
+2. **The limits are defaults, not ceilings.** A campaign may lower them freely. Raising one
+   needs an explicit operator override. No budget may be unlimited.
+3. **The conclude model is configurable**, `frontier.conclude_model`, defaulting to the
+   explorer's model, so one model need not grade its own summary.
+4. **The report extends REPORT-01.** The coverage map is a section of `interplay report`, not
+   a new document type.
+
 ## Open questions
 
-1. Is a `mode: map` run with no goal in the first increment, or after `search`?
-2. Are the limits of decision 5 right (25 intents, depth 6, 3 probes per intent)?
-3. Should the conclude call be a separate model from the explorer, so one model does not
-   grade its own summary?
-4. Should the report be a `REPORT-01` document type, or a new one?
+None. Decision 3's `map` judging rule is deferred to the increment that builds `map`.
