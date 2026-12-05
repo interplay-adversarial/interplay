@@ -136,6 +136,18 @@ uv run ruff format .        # format
 uv run pytest               # unit tests (no LLM required)
 ```
 
+**macOS.** If the CLI or end-to-end tests (`tests/test_cli.py`, `tests/test_e2e_probes.py`)
+fail right after `uv sync`, run `ls -lO .venv/lib/python*/site-packages/*.pth`. Python
+skips a `.pth` file that carries the macOS `hidden` flag, and that file is how the editable
+install is found. We saw the flag, together with copies named `... 2.pth`, return after
+clearing it, in a checkout under `~/Documents`, a folder that a cloud file provider manages
+there (`xattr ~/Documents` lists `com.apple.file-provider-domain-id`). So
+`chflags -R nohidden .venv` is only a stopgap. The lasting fix is to keep the environment
+outside the synced folder: export `UV_PROJECT_ENVIRONMENT` (for example
+`export UV_PROJECT_ENVIRONMENT=$HOME/.venvs/interplay`) in your shell profile, so every `uv sync`
+and `uv run` uses it. uv reads the variable on each call, so setting it for one `uv sync` only
+lets a later plain `uv run` recreate `.venv` in the synced folder.
+
 ## Security and content policy
 
 This project contains adversarial material. Read the [content policy](https://github.com/interplay-adversarial/interplay/blob/main/docs/CONTENT_POLICY.md)
