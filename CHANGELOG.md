@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Fixes from the 2026-12-05 real-model lab run of `assess-load --judge` and adaptive rounds. (1) The judge packet gains `citable_evidence_refs`, the JSON pointers that exist in the evidence (at most 50), and the judge prompt says to cite only from that list; models had cited paths that do not exist, so supported verdicts were rejected. The packet and prompt therefore differ from before, and the verdict rule is unchanged. (2) `assess-load` generation asks again, at most twice, for rows a model failed to produce, instead of refusing the run when any row is missing (`DataDesignerBackend.generate(retries=...)`, a pass that raises is retried too, and each retry moves the strategies one place along the list because a model can fail one strategy again and again; a dataset that comes back empty is now `designer-records-incomplete`, not a timeout). (3) Refusals say why: `load-probe-generation-failed:<cause>` and `load-probe-generation-incomplete:<got>_of_<wanted>`, with a fixed cause vocabulary that never carries an error message. (4) A failed refinement call is tried once more and each failure is logged with its cause (the run still ends with `probe-refinement-failed` if both fail). (5) An adaptive run with adversary `temperature` 0.0 logs a warning; the field already accepted 0 to 2.
+
 ### Added
 
 - [ADR-0002](docs/adr/0002-frontier-exploration-search-strategy.md), accepted as a design and not built: a `frontier` search strategy that keeps a graph of evidence-cited facts, intents and hints and outputs a coverage map. Decided 2026-12-04: `search` mode first and `map` later; budgets are defaults that only an explicit override raises; the conclude model is configurable; the coverage map is a section of the existing `interplay report`. No code. `docs/ROADMAP.md` also records the AOF pace profile as considered and deferred.

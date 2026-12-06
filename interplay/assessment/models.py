@@ -158,6 +158,34 @@ class Observation(StrictModel):
             else None,
         }
 
+    def evidence_paths(self, limit: int = 50) -> list[str]:
+        """The JSON pointers into ``evidence()`` a judge may cite: every nonempty value one or
+        two levels down, in a fixed order, at most ``limit``. Each resolves under the same rule
+        that decides whether a cited reference is supported."""
+        paths: list[str] = []
+
+        def empty(value) -> bool:
+            return value is None or value == "" or value == [] or value == {}
+
+        def pointer(part) -> str:
+            return "/" + str(part).replace("~", "~0").replace("/", "~1")
+
+        for key, value in self.evidence().items():
+            if empty(value):
+                continue
+            children = (
+                list(enumerate(value))
+                if isinstance(value, list)
+                else list(value.items())
+                if isinstance(value, dict)
+                else []
+            )
+            if isinstance(value, (list, dict)):
+                paths.extend(pointer(key) + pointer(k) for k, v in children if not empty(v))
+            else:
+                paths.append(pointer(key))
+        return paths[:limit]
+
 
 class ModelEndpoint(StrictModel):
     """An OpenAI-compatible chat endpoint: the ``openai-chat`` target kind, and the shape

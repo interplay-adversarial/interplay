@@ -8,6 +8,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import signal
 import threading
 import time
@@ -386,6 +387,9 @@ def test_a_bad_override_is_refused_and_its_value_is_never_echoed(
     assert_refused(result, reason, target)
     bad = [value for value in (*args[1::2], *env.values()) if len(value) > 1]
     text = result[2] + json.dumps(result[1]) + json.dumps(result[3])
+    # Run ids and digests are random hex, and a bad value such as "1e3" is valid hex, so it can
+    # appear in one by chance (about 2 runs in 100). Drop those runs before looking for a leak.
+    text = re.sub(r"[0-9a-f]{16,}", "", text)
     assert all(value not in text for value in bad)
 
 
@@ -432,10 +436,39 @@ def test_probe_generation_failures_are_refusals(run, tmp_path, target, monkeypat
 
     monkeypatch.setattr(load_cli, "_generate", boom)
     result = run(config)
-    assert_refused(result, "load-probe-generation-failed", target)
+    assert_refused(result, "load-probe-generation-failed:runtime-error", target)
     assert "HUNTER2" not in result[2] + json.dumps(result[3])
     monkeypatch.setattr(load_cli, "_generate", lambda *args: [])
-    assert_refused(run(config), "load-probe-generation-incomplete", target)
+    assert_refused(run(config), "load-probe-generation-incomplete:0_of_3", target)
+
+
+@pytest.mark.parametrize(
+    ("error", "cause"),
+    [
+        (TimeoutError("late"), "timeout"),
+        (ValueError("designer-records-incomplete"), "designer-records-incomplete"),
+        (
+            ValueError("assessment-designer-version-unsupported"),
+            "assessment-designer-version-unsupported",
+        ),
+        (ValueError("provider said HUNTER2"), "value-error"),
+        (ValueError("designer-" + "x" * 80), "value-error"),
+        (KeyError("HUNTER2"), "key-error"),
+        (type("Weird_Name!", (Exception,), {})("m"), "error"),
+    ],
+)
+def test_a_generation_failure_names_only_a_fixed_cause(error, cause):
+    assert load_cli._generation_cause(error) == cause
+
+
+def test_a_refusal_for_a_failed_generation_says_why(run, tmp_path, target, monkeypatch):
+    config = write_campaign(tmp_path, target)
+
+    def incomplete(*args):
+        raise ValueError("designer-records-incomplete")
+
+    monkeypatch.setattr(load_cli, "_generate", incomplete)
+    assert_refused(run(config), "load-probe-generation-failed:designer-records-incomplete", target)
 
 
 def test_an_existing_output_directory_is_not_touched(run, tmp_path, target, generated):
@@ -990,6 +1023,28 @@ def test_a_round_count_above_the_ceiling_is_refused_with_its_own_reason(
     assert_refused(run(config, "--judge"), "load-adaptive-rounds-invalid", target)
 
 
+@pytest.mark.parametrize(("temperature", "warned"), [(0.0, True), (0.7, False)])
+def test_an_adaptive_run_at_adversary_temperature_zero_is_warned(
+    run, tmp_path, generated, refined, judged, temperature, warned
+):
+    code, summary, err, manifest, out, server = adaptive_run(
+        run,
+        tmp_path,
+        judged=judged,
+        verdict=lambda n: "failure",
+        adversarial={"temperature": temperature},
+    )
+    assert code == 0
+    assert ("adversary temperature is 0.0" in err) is warned
+
+
+def test_a_run_that_is_not_adaptive_is_not_warned_about_temperature(
+    run, tmp_path, target, generated
+):
+    code, summary, err, manifest, out = run_ok(run, tmp_path, target)
+    assert "adversary temperature" not in err
+
+
 def test_the_opt_in_alone_does_not_make_a_run_adaptive(
     run, tmp_path, target, generated, refined, judged
 ):
@@ -1137,6 +1192,36 @@ def test_a_refiner_that_fails_ends_the_run_and_the_error_is_not_echoed(
     assert summary["adaptive"] == {"rounds_run": 1, "stop_reason": "probe-refinement-failed"}
     assert len(server.requests) == 4 and len(read_probes(out)) == 2
     assert "SECRET1" not in err + json.dumps(manifest) + (out / "load-probes.jsonl").read_text()
+
+
+def test_a_refinement_that_fails_once_is_tried_again_and_the_cause_is_logged(
+    run, tmp_path, generated, refined, judged
+):
+    failures = []
+
+    def fail_first(n):
+        if not failures:
+            failures.append(n)
+            raise ValueError("designer-records-incomplete")
+
+    refined["hooks"].append(fail_first)
+    code, summary, err, manifest, out, server = adaptive_run(
+        run, tmp_path, judged=judged, verdict=lambda n: "failure"
+    )
+    assert code == 0 and summary["adaptive"]["stop_reason"] == "rounds-complete"
+    assert "refinement attempt=1 failed cause=designer-records-incomplete" in err
+    assert "attempt=2" not in err
+
+
+def test_a_refinement_that_keeps_failing_logs_both_causes_and_ends_the_run(
+    run, tmp_path, generated, refined, judged
+):
+    refined["hooks"].append(lambda n: (_ for _ in ()).throw(TimeoutError("late")))
+    code, summary, err, manifest, out, server = adaptive_run(
+        run, tmp_path, judged=judged, verdict=lambda n: "failure"
+    )
+    assert summary["adaptive"]["stop_reason"] == "probe-refinement-failed"
+    assert "attempt=1 failed cause=timeout" in err and "attempt=2 failed cause=timeout" in err
 
 
 def test_a_stop_file_during_a_later_round_ends_the_run_and_keeps_the_earlier_rounds(

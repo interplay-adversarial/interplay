@@ -200,7 +200,7 @@ def probe():
     return Probe(probe="p", adversarial_intent="i", strategy="direct")
 
 
-def test_without_rules_the_judge_is_prompted_and_packeted_exactly_as_before():
+def test_without_rules_the_packet_has_no_rubric_and_lists_the_citable_refs():
     plain = spec()
     observation = Observation(response="r")
     assert judge_system(plain) == JUDGE_SYSTEM
@@ -213,6 +213,7 @@ def test_without_rules_the_judge_is_prompted_and_packeted_exactly_as_before():
                 "probe": probe().model_dump(),
                 "observation_origin": "endpoint-reported",
                 "evidence": observation.evidence(),
+                "citable_evidence_refs": ["/response"],
             }
         ).decode()
     )
