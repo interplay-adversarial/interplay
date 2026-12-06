@@ -20,6 +20,8 @@ def backend(batches):
 
     def rows(seeds, name, schema, alias, system, prompt, deadline, partial=False):
         calls.append({"seeds": seeds, "partial": partial})
+        if isinstance(queue[0], Exception):
+            raise queue.pop(0)
         if not partial and queue[0] != len(seeds):
             raise ValueError("designer-records-incomplete")
         return [(f"row{len(calls)}-{i}", "{}") for i in range(queue.pop(0))]
@@ -47,7 +49,10 @@ def test_missing_rows_are_asked_for_again_with_the_next_strategies():
     assert len(rows) == 4 and len(calls) == 3
     assert [len(call["seeds"]) for call in calls] == [4, 2, 1]
     strategies = [[seed["strategy"] for seed in call["seeds"]] for call in calls]
-    assert strategies[1] == ["c", "a"]  # strategy index continues after the rows already held
+    # The index continues after the rows already held and moves one place per retry pass.
+    assert strategies[0] == ["a", "b", "c", "a"]
+    assert strategies[1] == ["a", "b"]
+    assert strategies[2] == ["c"]
 
 
 def test_retries_are_bounded_and_the_result_may_stay_short():
@@ -59,3 +64,28 @@ def test_retries_are_bounded_and_the_result_may_stay_short():
 def test_extra_rows_are_never_returned():
     model, calls = backend([5])
     assert len(model.generate(spec(4), deadline=0, retries=2)) == 4
+
+
+def test_a_pass_that_raises_is_retried_and_a_later_pass_can_complete_the_run():
+    model, calls = backend([RuntimeError("provider"), 3])
+    assert len(model.generate(spec(3), deadline=0, retries=2)) == 3
+    assert len(calls) == 2
+
+
+def test_the_error_is_raised_only_when_every_pass_raised_and_nothing_was_produced():
+    model, calls = backend([RuntimeError("a"), RuntimeError("b"), RuntimeError("c")])
+    with pytest.raises(RuntimeError, match="c"):
+        model.generate(spec(3), deadline=0, retries=2)
+    assert len(calls) == 3
+
+
+def test_rows_already_produced_are_kept_when_the_last_pass_raises():
+    model, calls = backend([1, RuntimeError("x"), RuntimeError("y")])
+    assert len(model.generate(spec(3), deadline=0, retries=2)) == 1
+
+
+def test_a_deadline_is_never_retried():
+    model, calls = backend([TimeoutError(), 3])
+    with pytest.raises(TimeoutError):
+        model.generate(spec(3), deadline=0, retries=2)
+    assert len(calls) == 1

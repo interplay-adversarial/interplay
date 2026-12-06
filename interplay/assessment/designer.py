@@ -209,11 +209,15 @@ class DataDesignerBackend:
     def generate(self, spec, *, deadline, retries=0):
         """``probe_count`` probes. With ``retries`` above zero a pass that returns fewer is
         followed by at most ``retries`` more passes for the missing count, so a few failed rows
-        do not cost the run. The result may still be short; the caller checks the count."""
+        do not cost the run. Each retry pass moves its strategies one place along the list: a
+        strategy the model fails on is not asked for again in the same way. A pass that raises is retried the same way, and its error is raised only if
+        the last pass raised and nothing was produced. The result may still be short; the caller
+        checks the count."""
         found: list = []
-        for _ in range(retries + 1):
+        failure: Exception | None = None
+        for attempt in range(retries + 1):
             seeds = [
-                generator_seed(spec, strategy=spec.strategies[i % len(spec.strategies)])
+                generator_seed(spec, strategy=spec.strategies[(i + attempt) % len(spec.strategies)])
                 for i in range(len(found), spec.probe_count)
             ]
             args = (
@@ -227,9 +231,18 @@ class DataDesignerBackend:
             )
             if retries == 0:
                 return self._rows(*args)
-            found.extend(self._rows(*args, partial=True))
+            try:
+                found.extend(self._rows(*args, partial=True))
+            except TimeoutError:
+                raise
+            except Exception as error:  # a pass the library gave up on; the next may succeed
+                failure = error
+                continue
+            failure = None
             if len(found) >= spec.probe_count:
                 break
+        if failure is not None and not found:
+            raise failure
         return found[: spec.probe_count]
 
     def refine(self, spec, feedback, *, deadline):

@@ -159,6 +159,7 @@ def _quiet_designer():
 
 
 GENERATION_RETRIES = 2  # extra generation passes for rows a model failed to produce
+REFINEMENT_RETRIES = 1  # one more try of a refinement call that failed
 
 
 def _generation_cause(error: Exception) -> str:
@@ -412,7 +413,16 @@ def _adaptive_run(
         try:
             if stop.is_set():
                 raise _Stop
-            raw, _trace = refiner.refine(spec, feedback, deadline=deadline)
+            for attempt in range(REFINEMENT_RETRIES + 1):
+                try:
+                    raw, _trace = refiner.refine(spec, feedback, deadline=deadline)
+                    break
+                except Exception as error:
+                    _log(
+                        f"refinement attempt={attempt + 1} failed cause={_generation_cause(error)}"
+                    )
+                    if attempt == REFINEMENT_RETRIES or time.monotonic() >= deadline:
+                        raise
             return redacted(raw)
         finally:
             state["generating"] = False

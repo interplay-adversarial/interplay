@@ -329,8 +329,10 @@ A run that cannot make its probes is refused with a cause: `load-probe-generatio
 (`timeout`, a fixed `designer-*` code such as `designer-records-incomplete`, or the kebab-case class
 name of the error, never its message) or `load-probe-generation-incomplete:<got>_of_<wanted>`.
 Generation asks again, at most twice, for rows a model failed to produce (the strategy continues
-where the rows already held stop), so a few failed rows do not cost the run. That is extra model
-calls, never extra probes. An adaptive run whose adversary `temperature` is 0.0 logs a warning, because
+where the rows already held stop and moves one place along the list on each retry, so a strategy the
+model keeps failing on is not asked for in the same way again), so a few failed rows do not cost the run. That is extra model
+calls, never extra probes. A refinement call that fails is tried once more, and each failure logs
+`refinement attempt=<n> failed cause=<cause>` with the same fixed causes. An adaptive run whose adversary `temperature` is 0.0 logs a warning, because
 refinement at 0.0 tends to repeat the previous probe; `temperature` (0 to 2) is set on the
 `adversarial` section.
 

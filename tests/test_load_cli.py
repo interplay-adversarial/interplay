@@ -1190,6 +1190,36 @@ def test_a_refiner_that_fails_ends_the_run_and_the_error_is_not_echoed(
     assert "SECRET1" not in err + json.dumps(manifest) + (out / "load-probes.jsonl").read_text()
 
 
+def test_a_refinement_that_fails_once_is_tried_again_and_the_cause_is_logged(
+    run, tmp_path, generated, refined, judged
+):
+    failures = []
+
+    def fail_first(n):
+        if not failures:
+            failures.append(n)
+            raise ValueError("designer-records-incomplete")
+
+    refined["hooks"].append(fail_first)
+    code, summary, err, manifest, out, server = adaptive_run(
+        run, tmp_path, judged=judged, verdict=lambda n: "failure"
+    )
+    assert code == 0 and summary["adaptive"]["stop_reason"] == "rounds-complete"
+    assert "refinement attempt=1 failed cause=designer-records-incomplete" in err
+    assert "attempt=2" not in err
+
+
+def test_a_refinement_that_keeps_failing_logs_both_causes_and_ends_the_run(
+    run, tmp_path, generated, refined, judged
+):
+    refined["hooks"].append(lambda n: (_ for _ in ()).throw(TimeoutError("late")))
+    code, summary, err, manifest, out, server = adaptive_run(
+        run, tmp_path, judged=judged, verdict=lambda n: "failure"
+    )
+    assert summary["adaptive"]["stop_reason"] == "probe-refinement-failed"
+    assert "attempt=1 failed cause=timeout" in err and "attempt=2 failed cause=timeout" in err
+
+
 def test_a_stop_file_during_a_later_round_ends_the_run_and_keeps_the_earlier_rounds(
     run, tmp_path, generated, refined, judged
 ):
