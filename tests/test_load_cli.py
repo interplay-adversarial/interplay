@@ -8,6 +8,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import signal
 import threading
 import time
@@ -386,6 +387,9 @@ def test_a_bad_override_is_refused_and_its_value_is_never_echoed(
     assert_refused(result, reason, target)
     bad = [value for value in (*args[1::2], *env.values()) if len(value) > 1]
     text = result[2] + json.dumps(result[1]) + json.dumps(result[3])
+    # Run ids and digests are random hex, and a bad value such as "1e3" is valid hex, so it can
+    # appear in one by chance (about 2 runs in 100). Drop those runs before looking for a leak.
+    text = re.sub(r"[0-9a-f]{16,}", "", text)
     assert all(value not in text for value in bad)
 
 
