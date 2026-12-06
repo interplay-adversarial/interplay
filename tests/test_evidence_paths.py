@@ -17,7 +17,9 @@ def full():
         response="the reply",
         logs_json=json.dumps(["first log", "second log"]),
         traces_json=json.dumps([{"step": 1}]),
-        conversation_trace_json=json.dumps({"attempt_id": "a1", "request": {"x": 1}, "message": ""}),
+        conversation_trace_json=json.dumps(
+            {"attempt_id": "a1", "request": {"x": 1}, "message": ""}
+        ),
     )
 
 

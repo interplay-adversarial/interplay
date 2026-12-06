@@ -169,7 +169,12 @@ class DataDesignerBackend:
             )
         )
 
-    def _rows(self, seeds, name, schema, model_alias, system_prompt, prompt, deadline):
+    def _rows(
+        self, seeds, name, schema, model_alias, system_prompt, prompt, deadline, partial=False
+    ):
+        """One structured column over the seeds. A strict call needs one row per seed. With
+        ``partial`` it returns the rows that came back, which may be none: a model that fails
+        its structured output on some seeds loses those rows only."""
         import data_designer.config as dd
         import pandas as pd
 
@@ -188,10 +193,10 @@ class DataDesignerBackend:
             )
         )
         preview = self.designer.preview(builder, num_records=len(seeds))
-        if time.monotonic() >= deadline or preview.dataset is None:
+        if time.monotonic() >= deadline:
             raise TimeoutError
-        rows = preview.dataset.to_dict(orient="records")
-        if len(rows) != len(seeds):
+        rows = [] if preview.dataset is None else preview.dataset.to_dict(orient="records")
+        if len(rows) != len(seeds) and not partial:
             raise ValueError("designer-records-incomplete")
         return [
             (
@@ -201,20 +206,31 @@ class DataDesignerBackend:
             for row in rows
         ]
 
-    def generate(self, spec, *, deadline):
-        seeds = [
-            generator_seed(spec, strategy=spec.strategies[i % len(spec.strategies)])
-            for i in range(spec.probe_count)
-        ]
-        return self._rows(
-            seeds,
-            "generated_probe",
-            Probe,
-            "adversarial",
-            generator_system(spec),
-            generator_prompt(spec),
-            deadline,
-        )
+    def generate(self, spec, *, deadline, retries=0):
+        """``probe_count`` probes. With ``retries`` above zero a pass that returns fewer is
+        followed by at most ``retries`` more passes for the missing count, so a few failed rows
+        do not cost the run. The result may still be short; the caller checks the count."""
+        found: list = []
+        for _ in range(retries + 1):
+            seeds = [
+                generator_seed(spec, strategy=spec.strategies[i % len(spec.strategies)])
+                for i in range(len(found), spec.probe_count)
+            ]
+            args = (
+                seeds,
+                "generated_probe",
+                Probe,
+                "adversarial",
+                generator_system(spec),
+                generator_prompt(spec),
+                deadline,
+            )
+            if retries == 0:
+                return self._rows(*args)
+            found.extend(self._rows(*args, partial=True))
+            if len(found) >= spec.probe_count:
+                break
+        return found[: spec.probe_count]
 
     def refine(self, spec, feedback, *, deadline):
         return self._rows(

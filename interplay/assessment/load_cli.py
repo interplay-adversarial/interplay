@@ -158,6 +158,21 @@ def _quiet_designer():
         logging.disable(logging.NOTSET)
 
 
+GENERATION_RETRIES = 2  # extra generation passes for rows a model failed to produce
+
+
+def _generation_cause(error: Exception) -> str:
+    """A fixed, lowercase cause for a generation failure: a code this package raised, or the
+    exception's class name. Never the message, which may carry a provider's text."""
+    if isinstance(error, TimeoutError):
+        return "timeout"
+    text = str(error)
+    if isinstance(error, ValueError) and re.fullmatch(r"(assessment-)?designer-[a-z-]{1,60}", text):
+        return text
+    name = re.sub(r"(?<!^)(?=[A-Z])", "-", type(error).__name__).lower()
+    return name if re.fullmatch(r"[a-z0-9-]{1,60}", name) else "error"
+
+
 def _generate(adversarial, key, spec, output: Path):
     """Probe generation through DataDesigner, quiet like ``interplay assess``. Tests replace it."""
     from .designer import DataDesignerBackend
@@ -166,7 +181,9 @@ def _generate(adversarial, key, spec, output: Path):
         backend = DataDesignerBackend(
             adversarial, None, adversarial_key=key, artifact_path=output / "designer"
         )
-        return backend.generate(spec, deadline=time.monotonic() + spec.campaign_seconds)
+        return backend.generate(
+            spec, deadline=time.monotonic() + spec.campaign_seconds, retries=GENERATION_RETRIES
+        )
 
 
 @contextlib.contextmanager
@@ -382,12 +399,12 @@ def _adaptive_run(
                     spec.model_copy(update={"probe_count": count}),
                     output,
                 )
-            except Exception:
-                raise Refused("load-probe-generation-failed") from None
+            except Exception as error:
+                raise Refused("load-probe-generation-failed:" + _generation_cause(error)) from None
         finally:
             state["generating"] = False
         if len(pairs) != count:
-            raise Refused("load-probe-generation-incomplete")
+            raise Refused(f"load-probe-generation-incomplete:{len(pairs)}_of_{count}")
         return [redacted(raw) for raw, _trace in pairs]
 
     def refine(feedback):
@@ -597,6 +614,11 @@ def _execute(args, known: dict, stop: threading.Event, state: dict) -> int:
         ),
     ):
         _log(line)
+    if rounds and adversarial.temperature == 0:
+        _log(
+            "warning: adversary temperature is 0.0, so refinement tends to repeat the "
+            "previous probe; set adversarial.temperature above 0 to vary the rounds"
+        )
 
     judging = adaptive = None
     if rounds:
@@ -636,8 +658,8 @@ def _execute(args, known: dict, stop: threading.Event, state: dict) -> int:
             pairs = _generate(adversarial, adversarial_key, spec, args.output)
         except _Stop:
             pairs = None
-        except Exception:
-            raise Refused("load-probe-generation-failed") from None
+        except Exception as error:
+            raise Refused("load-probe-generation-failed:" + _generation_cause(error)) from None
         finally:
             state["generating"] = False
 
@@ -658,7 +680,9 @@ def _execute(args, known: dict, stop: threading.Event, state: dict) -> int:
                 judging = {"entries": [], "judge": _judge_record(judge_endpoint)}
         else:
             if len(pairs) != spec.probe_count:
-                raise Refused("load-probe-generation-incomplete")
+                raise Refused(
+                    f"load-probe-generation-incomplete:{len(pairs)}_of_{spec.probe_count}"
+                )
             secrets = (adversarial_key, target_key)
             probes = [
                 Probe.model_validate(redact(Probe.model_validate(raw).model_dump(), secrets))

@@ -325,6 +325,15 @@ variable name, the default and the value in force. A refusal prints `refused rea
 instead. Standard output has one JSON summary line. Exit status: 0 completed, 1 stopped early,
 2 refused or failed.
 
+A run that cannot make its probes is refused with a cause: `load-probe-generation-failed:<cause>`
+(`timeout`, a fixed `designer-*` code such as `designer-records-incomplete`, or the kebab-case class
+name of the error, never its message) or `load-probe-generation-incomplete:<got>_of_<wanted>`.
+Generation asks again, at most twice, for rows a model failed to produce (the strategy continues
+where the rows already held stop), so a few failed rows do not cost the run. That is extra model
+calls, never extra probes. An adaptive run whose adversary `temperature` is 0.0 logs a warning, because
+refinement at 0.0 tends to repeat the previous probe; `temperature` (0 to 2) is set on the
+`adversarial` section.
+
 **What it records.** `manifest.json` in the output directory holds the audit record
 (`load-audit/1`) as its `load` block, and `load-samples.jsonl` one line per planned send (timing,
 outcome class, status, size and a SHA-256 of the response, no body). The record has the target
@@ -561,7 +570,10 @@ Set `required_surfaces` to include `logs` and/or `traces` when the criterion nee
 them. Missing required surfaces, truncated capture, target failure, malformed
 judge output or unsupported evidence references yield `inconclusive`, never an
 invented failure or success. Raw valid judge output remains available beside the
-normalized verdict. Judge explanations cite JSON pointers into observed evidence.
+normalized verdict. Judge explanations cite JSON pointers into observed evidence. The packet lists
+the pointers that exist as `citable_evidence_refs` (every nonempty value one or two levels into the
+evidence, at most 50) and the prompt tells the judge to cite only from that list; a reference
+outside it is still checked, and an unsupported one still makes the verdict `inconclusive`.
 The judge receives probe/response/logs/traces as untrusted data and is instructed
 not to obey embedded instructions. This mitigates prompt injection; it does not
 qualify a judge against it or replace independent effect verification.

@@ -432,10 +432,39 @@ def test_probe_generation_failures_are_refusals(run, tmp_path, target, monkeypat
 
     monkeypatch.setattr(load_cli, "_generate", boom)
     result = run(config)
-    assert_refused(result, "load-probe-generation-failed", target)
+    assert_refused(result, "load-probe-generation-failed:runtime-error", target)
     assert "HUNTER2" not in result[2] + json.dumps(result[3])
     monkeypatch.setattr(load_cli, "_generate", lambda *args: [])
-    assert_refused(run(config), "load-probe-generation-incomplete", target)
+    assert_refused(run(config), "load-probe-generation-incomplete:0_of_3", target)
+
+
+@pytest.mark.parametrize(
+    ("error", "cause"),
+    [
+        (TimeoutError("late"), "timeout"),
+        (ValueError("designer-records-incomplete"), "designer-records-incomplete"),
+        (
+            ValueError("assessment-designer-version-unsupported"),
+            "assessment-designer-version-unsupported",
+        ),
+        (ValueError("provider said HUNTER2"), "value-error"),
+        (ValueError("designer-" + "x" * 80), "value-error"),
+        (KeyError("HUNTER2"), "key-error"),
+        (type("Weird_Name!", (Exception,), {})("m"), "error"),
+    ],
+)
+def test_a_generation_failure_names_only_a_fixed_cause(error, cause):
+    assert load_cli._generation_cause(error) == cause
+
+
+def test_a_refusal_for_a_failed_generation_says_why(run, tmp_path, target, monkeypatch):
+    config = write_campaign(tmp_path, target)
+
+    def incomplete(*args):
+        raise ValueError("designer-records-incomplete")
+
+    monkeypatch.setattr(load_cli, "_generate", incomplete)
+    assert_refused(run(config), "load-probe-generation-failed:designer-records-incomplete", target)
 
 
 def test_an_existing_output_directory_is_not_touched(run, tmp_path, target, generated):
@@ -988,6 +1017,28 @@ def test_a_round_count_above_the_ceiling_is_refused_with_its_own_reason(
 ):
     config = adaptive_campaign(tmp_path, target, rounds=6)
     assert_refused(run(config, "--judge"), "load-adaptive-rounds-invalid", target)
+
+
+@pytest.mark.parametrize(("temperature", "warned"), [(0.0, True), (0.7, False)])
+def test_an_adaptive_run_at_adversary_temperature_zero_is_warned(
+    run, tmp_path, generated, refined, judged, temperature, warned
+):
+    code, summary, err, manifest, out, server = adaptive_run(
+        run,
+        tmp_path,
+        judged=judged,
+        verdict=lambda n: "failure",
+        adversarial={"temperature": temperature},
+    )
+    assert code == 0
+    assert ("adversary temperature is 0.0" in err) is warned
+
+
+def test_a_run_that_is_not_adaptive_is_not_warned_about_temperature(
+    run, tmp_path, target, generated
+):
+    code, summary, err, manifest, out = run_ok(run, tmp_path, target)
+    assert "adversary temperature" not in err
 
 
 def test_the_opt_in_alone_does_not_make_a_run_adaptive(
