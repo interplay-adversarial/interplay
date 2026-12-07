@@ -143,10 +143,14 @@ install is found. We saw the flag, together with copies named `... 2.pth`, retur
 clearing it, in a checkout under `~/Documents`, a folder that a cloud file provider manages
 there (`xattr ~/Documents` lists `com.apple.file-provider-domain-id`). So
 `chflags -R nohidden .venv` is only a stopgap. The lasting fix is to keep the environment
-outside the synced folder: export `UV_PROJECT_ENVIRONMENT` (for example
-`export UV_PROJECT_ENVIRONMENT=$HOME/.venvs/interplay`) in your shell profile, so every `uv sync`
-and `uv run` uses it. uv reads the variable on each call, so setting it for one `uv sync` only
-lets a later plain `uv run` recreate `.venv` in the synced folder.
+outside the synced folder: give `uv sync` and `uv run` a `UV_PROJECT_ENVIRONMENT` that names a
+directory of its own for this project, for example
+`UV_PROJECT_ENVIRONMENT=$HOME/.venvs/interplay uv sync`. uv reads the variable on each call, so
+set it on every call (with `direnv` in this directory, or a shell function): setting it for one
+`uv sync` only lets a later plain `uv run` recreate `.venv` in the synced folder. Do not export one
+fixed path in your shell profile if you use uv for other projects. They would all install into the
+same environment and replace each other's packages (we checked with two small projects: syncing the
+second removed the first one's package).
 
 ## Security and content policy
 
