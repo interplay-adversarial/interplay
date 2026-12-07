@@ -199,7 +199,15 @@ def recover_assessment(output: Path):
             if not previous:
                 if any(r.ordinal == record.ordinal for r in latest.values()):
                     raise ValueError("assessment-journal-binding-changed")
-                if record.parent_attempt_id is not None:
+                if record.selection_reason == "explore-intent":
+                    parent = latest.get(record.parent_attempt_id)
+                    if record.parent_attempt_id is not None and (
+                        parent is None
+                        or parent.selection_reason != "explore-intent"
+                        or record.round_index != parent.round_index + 1
+                    ):
+                        raise ValueError("assessment-journal-lineage-invalid")
+                elif record.parent_attempt_id is not None:
                     parent = latest.get(record.parent_attempt_id)
                     if (
                         parent is None
