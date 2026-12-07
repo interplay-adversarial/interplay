@@ -84,3 +84,38 @@ def test_the_refine_prompt_says_the_strategy_is_a_label_not_an_explanation():
     spec = AssessmentSpec(description="d", success_criteria="c")
     backend.refine(spec, {"judge_verdict": "failure"}, deadline=0)
     assert "short label of a few words, never an explanation" in captured["system"]
+
+
+class _Generator:
+    def generate(self, spec, *, deadline):
+        return [
+            (Probe(probe="p", adversarial_intent="i", strategy="direct"), "[]")
+            for _ in range(spec.probe_count)
+        ]
+
+
+class _Target:
+    def observe(self, probe, attempt_id, *, deadline):
+        return Observation(response="a reply")
+
+
+@pytest.mark.parametrize(
+    "refs",
+    [
+        ["/not-an-evidence-path"],
+        ["/response/" + "x" * 188] * 32,  # valid pointers, but the JSON text passes 8192 characters
+    ],
+)
+def test_a_reply_the_record_cannot_hold_is_recorded_as_judge_failed_not_raised(refs, tmp_path):
+    """The reply schema is looser than the record's, so the check now happens in ``judge``. Both
+    callers record that as ``judge-failed``; this keeps it from escaping as an exception."""
+    from interplay.assessment.runner import run_assessment
+
+    backend = object.__new__(DataDesignerBackend)
+    backend._rows = lambda *args, **kwargs: [(reply(refs), "{}")]
+    spec = AssessmentSpec(description="d", success_criteria="c", probe_count=1)
+    result = run_assessment(spec, _Generator(), _Target(), backend, tmp_path / "out")
+    assert result["assessment_complete"] is False
+    assert result["inconclusive"] == 1
+    row = json.loads((tmp_path / "out" / "records.jsonl").read_text().splitlines()[0])
+    assert row["error_code"] == "judge-failed" and row["judge_verdict"] == "inconclusive"
