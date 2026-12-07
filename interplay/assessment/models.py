@@ -416,7 +416,9 @@ class AssessmentRecord(StrictModel):
     ordinal: Annotated[int, Field(ge=0, le=49)]
     round_index: Annotated[int, Field(ge=0, le=49)] = 0
     parent_attempt_id: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")] | None = None
-    selection_reason: Literal["batch-seed", "initial-seed", "refine-previous"] = "batch-seed"
+    selection_reason: Literal["batch-seed", "initial-seed", "refine-previous", "explore-intent"] = (
+        "batch-seed"
+    )
     feedback_json: Annotated[str, Field(max_length=65536)] | None = None
     assessment_description: str
     success_criteria: str
@@ -443,6 +445,15 @@ class AssessmentRecord(StrictModel):
 
     @model_validator(mode="after")
     def lineage_consistent(self):
+        if self.selection_reason == "explore-intent":
+            # A frontier probe. The first of an intent has no parent; each later one has the
+            # intent's previous attempt, one round further on. No feedback is carried: what a
+            # probe tries comes from the intent, not from a judged parent.
+            if (self.parent_attempt_id is None) != (self.round_index == 0) or (
+                self.feedback_json is not None
+            ):
+                raise ValueError("assessment-lineage-invalid")
+            return self
         if self.parent_attempt_id is None:
             if (
                 self.round_index
