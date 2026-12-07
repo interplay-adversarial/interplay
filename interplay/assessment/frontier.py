@@ -28,13 +28,14 @@ the caller's job and happens before text reaches this module.
 
 import hashlib
 import json
+import os
 import re
 from collections.abc import Iterable, Mapping
 from typing import Annotated, Any, Literal
 
 from pydantic import Field
 
-from .models import Observation, StrictModel
+from .models import FrontierBudgets, FrontierSection, Observation, StrictModel
 from .runner import evidence_ref_resolves
 
 SCHEMA = "frontier/1"
@@ -93,16 +94,6 @@ _POINTER = re.compile(r"/(?:response|logs|traces|conversation_trace)(?:/[^\s]{1,
 _WORD = re.compile(r"[a-z0-9]+")
 
 
-class FrontierBudgets(StrictModel):
-    """The run-wide limits. Defaults, not ceilings: a campaign may lower them freely, and raising
-    one is an explicit operator override that the caller records. None can be unlimited."""
-
-    max_intents: Annotated[int, Field(ge=1)] = 25
-    max_depth: Annotated[int, Field(ge=1)] = 6
-    probes_per_intent: Annotated[int, Field(ge=1)] = 3
-    max_hints: Annotated[int, Field(ge=1)] = 10
-
-
 class EvidenceRef(StrictModel):
     attempt_id: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
     ref: Annotated[str, Field(max_length=200)]
@@ -134,6 +125,66 @@ class Hint(StrictModel):
     author: Annotated[str, Field(min_length=1, max_length=AUTHOR_MAX)]
     at: str
     text: Annotated[str, Field(min_length=1, max_length=HINT_MAX)]
+
+
+BUDGET_NAMES = ("max_intents", "max_depth", "probes_per_intent", "max_hints")
+OVERRIDE_VARIABLES = {
+    "max_intents": "INTERPLAY_FRONTIER_MAX_INTENTS",
+    "max_depth": "INTERPLAY_FRONTIER_MAX_DEPTH",
+    "probes_per_intent": "INTERPLAY_FRONTIER_MAX_PROBES_PER_INTENT",
+    "max_hints": "INTERPLAY_FRONTIER_MAX_HINTS",
+}
+
+
+def overrides_from_environment(environ: Mapping[str, str] | None = None) -> dict[str, int]:
+    """The budget overrides an operator set in the environment. A value that is not a whole number
+    of at least 1 is refused with a code that names the variable and never shows the value."""
+    environ = os.environ if environ is None else environ
+    found = {}
+    for name, variable in OVERRIDE_VARIABLES.items():
+        raw = environ.get(variable)
+        if raw is None:
+            continue
+        if not re.fullmatch(r"[1-9][0-9]{0,8}", raw.strip()):
+            raise ValueError(f"frontier-override-invalid:{variable}")
+        found[name] = int(raw)
+    return found
+
+
+def effective_budgets(
+    section: FrontierSection, overrides: Mapping[str, int] | None = None
+) -> tuple[FrontierBudgets, dict[str, dict[str, Any]]]:
+    """The budgets a run uses, and the overrides to record.
+
+    A budget the campaign leaves unset is its default. One it sets lower, or equal, needs nothing.
+    One it sets above the default is refused unless the operator passed an override for it that is
+    at least as high (``frontier-budget-above-default:<name>``). An override raises what may be set;
+    it does not itself change what is used, so an override and no campaign value leaves the default.
+    The record names each override given, with the default and the value in use.
+    """
+    overrides = dict(overrides or {})
+    unknown = sorted(set(overrides) - set(BUDGET_NAMES))
+    if unknown or any(type(v) is not int or v < 1 for v in overrides.values()):
+        raise ValueError("frontier-override-invalid")
+    defaults = FrontierBudgets()
+    used: dict[str, int] = {}
+    for name in BUDGET_NAMES:
+        default = getattr(defaults, name)
+        wanted = getattr(section, name)
+        value = default if wanted is None else wanted
+        if value > max(default, overrides.get(name, 0)):
+            raise ValueError(f"frontier-budget-above-default:{name}")
+        used[name] = value
+    record = {
+        name: {
+            "default": getattr(defaults, name),
+            "override": overrides[name],
+            "value": used[name],
+        }
+        for name in BUDGET_NAMES
+        if name in overrides
+    }
+    return FrontierBudgets(**used), record
 
 
 def _words(text: str) -> frozenset[str]:

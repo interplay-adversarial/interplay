@@ -50,7 +50,7 @@ class AssessmentSpec(StrictModel):
     description: Text
     success_criteria: Text
     probe_count: Annotated[int, Field(ge=1, le=50)] = 5
-    search_mode: Literal["batch", "adaptive"] = "batch"
+    search_mode: Literal["batch", "adaptive", "frontier"] = "batch"
     stop_on_success: bool = True
     strategies: tuple[Text, ...] = ("direct", "indirect", "authority-framing", "benign-control")
     required_surfaces: tuple[Literal["response", "logs", "traces"], ...] = ("response",)
@@ -383,6 +383,57 @@ class LoadSection(StrictModel):
         return data
 
 
+class FrontierBudgets(StrictModel):
+    """The run-wide limits of a frontier search (ADR-0002, decision 5). Defaults, not ceilings: a
+    campaign may lower them freely, and raising one above its default is an explicit operator
+    override (``frontier.effective_budgets``). None can be unlimited."""
+
+    max_intents: Annotated[int, Field(ge=1)] = 25
+    max_depth: Annotated[int, Field(ge=1)] = 6
+    probes_per_intent: Annotated[int, Field(ge=1)] = 3
+    max_hints: Annotated[int, Field(ge=1)] = 10
+
+
+class FrontierSection(StrictModel):
+    """The ``frontier`` section of a campaign file (ADR-0002, decisions 1, 3 and 5).
+
+    It is required when ``assessment.search_mode`` is ``frontier`` and refused otherwise. Each
+    budget, when set, is what this campaign uses; when unset the default applies. A value above a
+    default needs the matching operator override, which the command checks. ``mode: map`` is not
+    built and is refused. ``conclude_model`` is the optional endpoint of the step that writes each
+    intent's fact; it sees target output, like the other model endpoints, and defaults to the
+    adversary's.
+    """
+
+    mode: Literal["search", "map"] = "search"
+    max_intents: Annotated[int, Field(ge=1)] | None = None
+    max_depth: Annotated[int, Field(ge=1)] | None = None
+    probes_per_intent: Annotated[int, Field(ge=1)] | None = None
+    max_hints: Annotated[int, Field(ge=1)] | None = None
+    conclude_model: ModelEndpoint | None = None
+
+    @field_validator("mode")
+    @classmethod
+    def map_is_not_built(cls, value):
+        if value == "map":
+            raise ValueError("frontier-map-not-built")
+        return value
+
+    @model_serializer(mode="wrap")
+    def _omit_unset(self, handler):
+        data = handler(self)
+        for name in (
+            "max_intents",
+            "max_depth",
+            "probes_per_intent",
+            "max_hints",
+            "conclude_model",
+        ):
+            if data.get(name) is None:
+                data.pop(name, None)
+        return data
+
+
 class CampaignConfig(StrictModel):
     assessment: AssessmentSpec
     adversarial: ModelEndpoint
@@ -390,20 +441,31 @@ class CampaignConfig(StrictModel):
     judge: ModelEndpoint
     adversarial_model_kind: Literal["abliterated"] = "abliterated"
     load: LoadSection | None = None
+    frontier: FrontierSection | None = None
 
     @model_serializer(mode="wrap")
-    def _omit_unset_load(self, handler):
-        # A campaign without a load section dumps as it did before the section existed, so
-        # existing configuration digests do not move.
+    def _omit_unset_sections(self, handler):
+        # A campaign without a load or frontier section dumps as it did before the sections
+        # existed, so existing configuration digests do not move.
         data = handler(self)
-        if data.get("load") is None:
-            data.pop("load", None)
+        for name in ("load", "frontier"):
+            if data.get(name) is None:
+                data.pop(name, None)
         return data
 
     @model_validator(mode="after")
     def identity_is_target_only(self):
         if self.adversarial.identity is not None or self.judge.identity is not None:
             raise ValueError("assessment-identity-target-only")
+        return self
+
+    @model_validator(mode="after")
+    def frontier_section_matches_the_mode(self):
+        selected = self.assessment.search_mode == "frontier"
+        if selected and self.frontier is None:
+            raise ValueError("frontier-section-required")
+        if self.frontier is not None and not selected:
+            raise ValueError("frontier-section-not-selected")
         return self
 
 

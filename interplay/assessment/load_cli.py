@@ -559,6 +559,8 @@ def _execute(args, known: dict, stop: threading.Event, state: dict) -> int:
         raise Refused("load-shape-required")
     shape = known["shape"] = section.shape
     spec = config.assessment
+    if spec.search_mode == "frontier":
+        raise Refused("load-frontier-not-supported")
     rounds = section.adaptive_rounds if spec.search_mode == "adaptive" else None
     if spec.search_mode == "adaptive":
         if section.adaptive_rounds is None:

@@ -153,6 +153,8 @@ def run_assessment(spec, generator, target, judge, output, *, provenance=None, s
     """
     spec = AssessmentSpec.model_validate(spec)
     spec = AssessmentSpec.model_validate(redact(spec.model_dump(), secrets))
+    if spec.search_mode == "frontier":
+        raise ValueError("frontier-runner-required")  # ``frontier_runner.run_frontier`` runs it
     adaptive = spec.search_mode == "adaptive"
     if adaptive and not callable(getattr(generator, "refine", None)):
         raise ValueError("adaptive-generator-required")

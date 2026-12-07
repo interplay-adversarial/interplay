@@ -163,6 +163,10 @@ def main(argv):
             if args.validate:
                 print('{"valid":true,"release_eligible":false}')
                 return 0
+            if config.assessment.search_mode == "frontier":
+                # No command runs a frontier search yet; never fall through to a batch run.
+                print('{"error":"frontier-not-available","release_eligible":false}')
+                return 2
             from ..identity import resolve_identity
             from .designer import DataDesignerBackend
             from .endpoint import OpenAIEndpointTarget
