@@ -596,3 +596,21 @@ def test_an_operator_stop_between_intents_ends_the_run_after_the_conclusion(tmp_
     assert p.manifest["stop_reason"] == "operator-stop"
     assert p.manifest["records"] == 3 and snapshot(p)["counts"]["concluded"] == 1
     assert snapshot(p)["counts"]["open"] == 1  # left open, and counted as such
+
+
+def test_probes_the_target_failed_to_answer_are_not_evidence_and_the_rest_still_conclude(tmp_path):
+    """Only an observed probe is an attempt of the intent, so the conclude step never looks up one
+    that was not observed."""
+
+    def flaky(text):
+        if text.endswith("-1"):
+            raise ConnectionError("dropped")
+        return "no"
+
+    p = go(tmp_path, [[intent(D[0])], []], target=Target(flaky))
+    got = rows(p)
+    assert [r["status"] for r in got] == ["complete", "incomplete", "complete"]
+    attempts = p.concluder.calls[0][1]
+    assert [a["attempt_id"] for a in attempts] == [got[0]["attempt_id"], got[2]["attempt_id"]]
+    assert snapshot(p)["intents"][0]["attempts"] == [a["attempt_id"] for a in attempts]
+    assert snapshot(p)["counts"]["concluded"] == 1
