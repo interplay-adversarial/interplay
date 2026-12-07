@@ -1,8 +1,7 @@
 # ADR-0002: Frontier exploration as a search strategy
 
 Status: accepted 2026-12-04 (design). The four open questions are answered (see
-"Decisions of 2026-12-04" at the end). Nothing is built: this ADR authorizes no code, no run
-and no change to an existing record until the build is started. Date: 2026-12-04.
+"Decisions of 2026-12-04" at the end). Build started 2026-12-07 (see "Build status" at the end). Date: 2026-12-04.
 
 ## Context
 
@@ -189,3 +188,17 @@ These answer the four questions that were open when this ADR was proposed.
 ## Open questions
 
 None. Decision 3's `map` judging rule is deferred to the increment that builds `map`.
+
+## Build status
+
+2026-12-07, William asked for the first increment: the offline graph store and a sequential `search`
+runner tested with fakes.
+
+| Item | State |
+|---|---|
+| Graph store and validators (decision 2 and 5: evidence-cited facts, duplicate check, status machine, budgets) | Built: `interplay/assessment/frontier.py`, a library with no caller yet |
+| Runner with fake reason, explore, conclude and judge, and every stop reason | Not built |
+| `frontier` campaign section and `search_mode: frontier`, refusals with fixed codes | Not built |
+| `selection_reason` value `explore-intent`, with the compatibility tests | Not built |
+| Report section and the injection fixture of decision 7 | Not built |
+| Documentation of what a coverage map does not show | Not built |

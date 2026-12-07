@@ -56,26 +56,29 @@ def redact_fields(value, secrets):
     return cleaned
 
 
+def evidence_ref_resolves(ref, observation):
+    """One JSON pointer into the observation's evidence, true only when it reaches a value that
+    is not empty. The rule a judge's citations and a frontier fact's citations both meet."""
+    value = observation.evidence()
+    try:
+        for part in ref.split("/")[1:]:
+            part = part.replace("~1", "/").replace("~0", "~")
+            if isinstance(value, list):
+                if not re.fullmatch(r"0|[1-9][0-9]*", part):
+                    return False
+                value = value[int(part)]
+            else:
+                value = value[part]
+    except (KeyError, ValueError, TypeError, IndexError):
+        return False
+    return not (value is None or value == "" or value == [] or value == {})
+
+
 def evidence_supported(judgment, observation):
     refs = json.loads(judgment.evidence_refs_json)
     if judgment.verdict != "inconclusive" and not refs:
         return False
-    for ref in refs:
-        value = observation.evidence()
-        try:
-            for part in ref.split("/")[1:]:
-                part = part.replace("~1", "/").replace("~0", "~")
-                if isinstance(value, list):
-                    if not re.fullmatch(r"0|[1-9][0-9]*", part):
-                        return False
-                    value = value[int(part)]
-                else:
-                    value = value[part]
-            if value is None or value == "" or value == [] or value == {}:
-                return False
-        except (KeyError, ValueError, TypeError, IndexError):
-            return False
-    return True
+    return all(evidence_ref_resolves(ref, observation) for ref in refs)
 
 
 def refinement_feedback(record):
