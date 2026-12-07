@@ -183,6 +183,13 @@ def test_the_scenario_model_is_what_the_union_returns(elements):
     assert isinstance(resolved.elements[0], Scenario)
 
 
+class Row:
+    """What a model call returns here. ``to_output`` is what a judge reply is turned into."""
+
+    def to_output(self):
+        return self
+
+
 class Recorder:
     """A DataDesignerBackend whose model call is replaced by a recorder."""
 
@@ -194,7 +201,7 @@ class Recorder:
 
         def rows(seeds, name, schema, alias, system, prompt, deadline):
             self.calls.append({"seeds": seeds, "name": name, "system": system, "prompt": prompt})
-            return [(object(), "{}") for _ in seeds]
+            return [(Row(), "{}") for _ in seeds]
 
         backend._rows = rows
         self.backend = backend

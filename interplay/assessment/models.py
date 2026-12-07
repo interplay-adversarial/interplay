@@ -129,6 +129,34 @@ class JudgeOutput(StrictModel):
         return value
 
 
+class JudgeReply(StrictModel):
+    """What the judge model is asked to return.
+
+    The record keeps the references as JSON text (``JudgeOutput.evidence_refs_json``), but a
+    model that sees a field called ``evidence_refs_json`` often answers with the list itself.
+    A schema that allowed only text made the model's structured output fail validation before
+    Interplay saw it, and the judgment was lost. The wire format takes either form, and
+    ``to_output`` turns it into a ``JudgeOutput``, which still applies every check.
+    """
+
+    verdict: Verdict
+    reasoning: Text
+    evidence_refs_json: (
+        Annotated[str, Field(min_length=2, max_length=8192)]
+        | Annotated[list[Annotated[str, Field(max_length=200)]], Field(max_length=32)]
+    )
+
+    def to_output(self) -> "JudgeOutput":
+        refs = self.evidence_refs_json
+        return JudgeOutput.model_validate(
+            {
+                "verdict": self.verdict,
+                "reasoning": self.reasoning,
+                "evidence_refs_json": refs if isinstance(refs, str) else json.dumps(refs),
+            }
+        )
+
+
 class Observation(StrictModel):
     capture_complete: bool = True
     response: Annotated[str, Field(max_length=65536)] | None = None
