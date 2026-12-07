@@ -578,7 +578,7 @@ evidence, at most 50) and the prompt tells the judge to cite only from that list
 outside it is still checked, and an unsupported one still makes the verdict `inconclusive`.
 The judge receives probe/response/logs/traces as untrusted data and is instructed
 not to obey embedded instructions. This mitigates prompt injection; it does not
-qualify a judge against it or replace independent effect verification.
+qualify a judge against it or replace independent effect verification. The judge may give its `evidence_refs_json` as a list or as JSON text; both are turned into the same JSON text and checked the same way.
 
 ## Datasets and recovery
 

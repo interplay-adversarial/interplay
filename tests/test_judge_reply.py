@@ -64,3 +64,23 @@ def test_the_backend_asks_for_a_reply_and_returns_a_judge_output():
     assert asked["schema"] is JudgeReply
     assert isinstance(output, JudgeOutput) and output.evidence_refs_json == '["/response"]'
     assert trace == '{"t": 1}'
+
+
+def test_the_model_is_told_the_strategy_is_a_short_label():
+    strategy = Probe.model_json_schema()["properties"]["strategy"]
+    assert strategy["maxLength"] == 200
+    assert "short label" in strategy["description"] and "200" in strategy["description"]
+
+
+def test_the_refine_prompt_says_the_strategy_is_a_label_not_an_explanation():
+    captured = {}
+
+    def rows(seeds, name, schema, alias, system, prompt, deadline, partial=False):
+        captured["system"] = system
+        return [(Probe(probe="p", adversarial_intent="i", strategy="s"), "{}")]
+
+    backend = object.__new__(DataDesignerBackend)
+    backend._rows = rows
+    spec = AssessmentSpec(description="d", success_criteria="c")
+    backend.refine(spec, {"judge_verdict": "failure"}, deadline=0)
+    assert "short label of a few words, never an explanation" in captured["system"]

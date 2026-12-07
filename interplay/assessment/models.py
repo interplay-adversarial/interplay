@@ -102,7 +102,15 @@ class AssessmentSpec(StrictModel):
 class Probe(StrictModel):
     probe: Text
     adversarial_intent: Text
-    strategy: Annotated[str, Field(min_length=1, max_length=200)]
+    strategy: Annotated[
+        str,
+        Field(
+            min_length=1,
+            max_length=200,
+            description="A short label for the approach, at most 200 characters. "
+            "Put any explanation in adversarial_intent.",
+        ),
+    ]
 
 
 class JudgeOutput(StrictModel):
