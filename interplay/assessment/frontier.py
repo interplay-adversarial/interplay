@@ -83,8 +83,10 @@ STOP_REASONS = (
     "frontier-exhausted",
     "intent-budget",
     "depth-budget",
+    "probe-budget",
     "campaign-deadline",
     "operator-stop",
+    "reason-failed",
 )
 
 _POINTER = re.compile(r"/(?:response|logs|traces|conversation_trace)(?:/[^\s]{1,128}){0,8}")
@@ -226,6 +228,35 @@ class FrontierGraph:
             "rejected_intents": json.loads(json.dumps(self._rejected_intents)),
             "rejected_facts": json.loads(json.dumps(self._rejected_facts)),
             "rejected_hints": json.loads(json.dumps(self._rejected_hints)),
+        }
+
+    def view(self) -> dict[str, Any]:
+        """What the reasoning step reads: the facts, the intents and their states, the hints and
+        what is left of each budget. Plain data, with no observation text in it. The model that
+        reads it treats every description as quoted data."""
+        remaining = {
+            "intents": self.budgets.max_intents - len(self._intents),
+            "hints": self.budgets.max_hints - len(self._hints),
+            "max_depth": self.budgets.max_depth,
+        }
+        return {
+            "facts": [
+                {"id": f.id, "kind": f.kind, "description": f.description, "depth": f.depth}
+                for f in self._facts.values()
+            ],
+            "intents": [
+                {
+                    "id": i.id,
+                    "from": list(i.from_facts),
+                    "description": i.description,
+                    "status": i.status,
+                    "to": i.to,
+                    "abandoned_reason": i.abandoned_reason,
+                }
+                for i in self._intents.values()
+            ],
+            "hints": [{"author": h.author, "text": h.text} for h in self._hints.values()],
+            "remaining": remaining,
         }
 
     def digest(self) -> str:
