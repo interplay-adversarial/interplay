@@ -661,3 +661,51 @@ making model calls, and still reads legacy version-1 journals without changing t
 The reusable target interface can support a future NeMo Gym adapter for stateful
 agent rollouts and verifier observations. Gym is not a dependency of this search
 loop, and that assessment target adapter remains unimplemented.
+
+## Frontier search (library only)
+
+[ADR-0002](adr/0002-frontier-exploration-search-strategy.md) describes a search that keeps a graph
+of evidence-cited facts, intents and hints, and reports what it covered. **No command runs it
+yet.** What exists is a library (`interplay/assessment/frontier.py`, `frontier_runner.py`), a
+campaign section and the refusals below. `interplay assess` and `interplay assess-load` refuse a
+frontier campaign instead of running it as another mode.
+
+```json
+{
+  "assessment": {"search_mode": "frontier", "probe_count": 20, "stop_on_success": true},
+  "frontier": {"mode": "search", "max_intents": 10, "max_depth": 3}
+}
+```
+
+`search_mode: frontier` needs the `frontier` section (`frontier-section-required`), and the section
+is refused under any other mode (`frontier-section-not-selected`). `mode` is `search`; `map` is not
+built (`frontier-map-not-built`). `conclude_model` is an optional model endpoint for the step that
+writes each intent's fact; it sees target output, like the other model endpoints. `probe_count`
+(at most 50) still bounds the probes and so the judge calls of the whole run.
+
+**Budgets are defaults, not ceilings.** `max_intents` 25, `max_depth` 6, `probes_per_intent` 3 and
+`max_hints` 10 apply when the section does not set them, and each can be set lower or equal with
+nothing more. Setting one above its default is refused (`frontier-budget-above-default:<name>`)
+unless the operator also passes an override for it that is at least as high. The override only
+allows the value; it does not change what is used. The environment variables are
+`INTERPLAY_FRONTIER_MAX_INTENTS`, `INTERPLAY_FRONTIER_MAX_DEPTH`,
+`INTERPLAY_FRONTIER_MAX_PROBES_PER_INTENT` and `INTERPLAY_FRONTIER_MAX_HINTS` (a whole number of
+at least 1; a bad value is refused as `frontier-override-invalid:<VARIABLE>` and never shown). The
+command-line flags named in the ADR are not built. Every budget is a finite number.
+
+**What the library guarantees.** A fact is written only if it cites at least one reference into an
+observation recorded by one of its own intent's attempts, and each reference reaches a non-empty
+value under the rule the judge's citations meet; a fact that fails is kept in a rejected list with a
+fixed reason, and counts as a failed attempt. Two failed attempts abandon an intent. A proposal that
+is a near-duplicate of any intent, whatever its status, is dropped. Every change is an event in an
+ordered timeline, and a stopped run accepts none. A run ends at a supported `success` verdict (when
+`stop_on_success` is true), an exhausted frontier, a budget, the deadline, an operator stop or a
+failed reasoning call, each a fixed code (`frontier.STOP_REASONS`). `run_frontier` writes the
+records (`selection_reason: explore-intent`), `frontier.json`, `frontier-timeline.jsonl` and a
+manifest with the budgets, the overrides, the counts of reason, generate, judge and conclude calls,
+and the hashes of the two frontier files.
+
+**What it does not show.** "Exhausted" means the model proposed nothing new within the budgets, not
+that the system is secure. A concluded intent is a fact about the probes that were sent, not about
+the space around them. Nothing here has run with a real model: the reasoner and concluder are
+protocols that only test fakes implement.

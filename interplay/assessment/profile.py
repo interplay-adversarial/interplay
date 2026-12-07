@@ -146,7 +146,7 @@ class Scenario(StrictModel):
     id: Slug
     version: Version
     describes: Describes | None = None
-    search_mode: Literal["batch", "adaptive"] = "batch"
+    search_mode: Literal["batch", "adaptive", "frontier"] = "batch"
     stop_on_success: bool = True
     setting: Annotated[str, Field(min_length=1, max_length=2000)] | None = None
 

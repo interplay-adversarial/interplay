@@ -198,7 +198,7 @@ runner tested with fakes.
 |---|---|
 | Graph store and validators (decision 2 and 5: evidence-cited facts, duplicate check, status machine, budgets) | Built: `interplay/assessment/frontier.py`, a library with no caller yet |
 | Runner with fake reason, explore, conclude and judge, and every stop reason | Built: `interplay/assessment/frontier_runner.py`, a library function tested with fakes; no command reaches it |
-| `frontier` campaign section and `search_mode: frontier`, refusals with fixed codes | Not built |
+| `frontier` campaign section and `search_mode: frontier`, refusals with fixed codes | Built, with the budget override rule; the `--frontier-*` flags are not |
 | `selection_reason` value `explore-intent`, with the compatibility tests | Built |
 | Report section and the injection fixture of decision 7 | Not built |
 | Documentation of what a coverage map does not show | Not built |
