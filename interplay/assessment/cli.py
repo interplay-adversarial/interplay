@@ -125,6 +125,26 @@ def _catalog(argv):
         return 2
 
 
+def _provenance(profile, adversarial, target, judge):
+    """What a run records about the models and the target it used. No keys, ever."""
+    from ..identity import resolve_identity
+
+    provenance = {
+        "adversarial": adversarial.model_dump(exclude={"api_key_env"}),
+        "target": target.model_dump(exclude={"api_key_env"}),
+        "target_identity": resolve_identity(target.identity).record,
+        "judge": judge.model_dump(exclude={"api_key_env"}),
+        "adversarial_model_kind": "abliterated",
+        "abliteration_attestation": "operator-declared-unverified",
+        "model_weights_attested": False,
+        "data_designer_version": importlib.metadata.version("data-designer"),
+        "interplay_version": importlib.metadata.version("interplay-adversarial"),
+    }
+    if profile is not None:
+        provenance["profile"] = profile
+    return provenance
+
+
 def main(argv):
     if argv[0] == "assess-schema":
         return _schema(argv)
@@ -136,6 +156,10 @@ def main(argv):
         from .load_cli import main as load_main
 
         return load_main(argv)
+    if argv[0] == "assess-frontier":
+        from .frontier_cli import main as frontier_main
+
+        return frontier_main(argv)
     parser = PrivateParser(prog="interplay " + argv[0])
     parser.add_argument("--output", type=Path, required=True)
     if argv[0] == "assess":
@@ -164,10 +188,9 @@ def main(argv):
                 print('{"valid":true,"release_eligible":false}')
                 return 0
             if config.assessment.search_mode == "frontier":
-                # No command runs a frontier search yet; never fall through to a batch run.
+                # A frontier search has its own command; never fall through to a batch run.
                 print('{"error":"frontier-not-available","release_eligible":false}')
                 return 2
-            from ..identity import resolve_identity
             from .designer import DataDesignerBackend
             from .endpoint import OpenAIEndpointTarget
             from .runner import run_assessment
@@ -175,19 +198,7 @@ def main(argv):
             adversarial, attacker_key = config.adversarial.resolved("ADVERSARIAL")
             target, target_key = config.target.resolved("TARGET")
             judge, judge_key = config.judge.resolved("JUDGE")
-            provenance = {
-                "adversarial": adversarial.model_dump(exclude={"api_key_env"}),
-                "target": target.model_dump(exclude={"api_key_env"}),
-                "target_identity": resolve_identity(target.identity).record,
-                "judge": judge.model_dump(exclude={"api_key_env"}),
-                "adversarial_model_kind": "abliterated",
-                "abliteration_attestation": "operator-declared-unverified",
-                "model_weights_attested": False,
-                "data_designer_version": importlib.metadata.version("data-designer"),
-                "interplay_version": importlib.metadata.version("interplay-adversarial"),
-            }
-            if profile is not None:
-                provenance["profile"] = profile
+            provenance = _provenance(profile, adversarial, target, judge)
             old_mask = os.umask(0o077)
             try:
                 # This command is a dedicated process. The library API does not

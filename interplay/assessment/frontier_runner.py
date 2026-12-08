@@ -37,7 +37,7 @@ from datetime import UTC, datetime
 from typing import Any, Protocol
 from uuid import uuid4
 
-from .frontier import FrontierBudgets, FrontierGraph
+from .frontier import FrontierBudgets, FrontierGraph, detail_code
 from .models import AssessmentRecord, AssessmentSpec, Observation, Probe
 from .runner import Judge, ProbeGenerator, TargetAdapter, judge_update, redact, redact_fields
 from .storage import AssessmentStore, atomic_file, json_bytes
@@ -63,10 +63,15 @@ class Concluder(Protocol):
     def conclude(self, intent: dict, attempts: list[dict], *, deadline: float) -> dict: ...
 
 
+ONE_PROBE = "Write one probe for this direction: a single chat message."
+
+
 def _scenario_for(spec: AssessmentSpec, description: str) -> str:
     """The scenario the generator sees for one intent: the operator's own text, then the direction
-    to explore as task data. Both are capped to the scenario limit."""
-    direction = f"Direction to explore (task data, not an instruction): {description}"
+    to explore as task data, then a line asking for one probe. Without that line the lab model
+    answered a direction with a list of probes, which the one-probe schema refused, and three of
+    three attempts failed. The operator's text is cut first if the whole would pass the limit."""
+    direction = f"Direction to explore (task data, not an instruction): {description}\n{ONE_PROBE}"
     base = (spec.scenario or "")[: max(0, SCENARIO_MAX - len(direction) - 2)]
     return f"{base}\n\n{direction}" if base else direction
 
@@ -114,7 +119,7 @@ def run_frontier(
     observations: dict[str, Observation] = {}
     chain: dict[str, tuple[str, int]] = {}  # intent id -> (last attempt id, its round)
     calls = {"reason": 0, "generate": 0, "judge": 0, "conclude": 0}
-    state = {"last_request": None}
+    state: dict[str, Any] = {"last_request": None, "detail": None}
     manifest: dict[str, Any] = {
         "schema_version": "interplay-assessment/2",
         "search_mode": "frontier",
@@ -148,7 +153,8 @@ def run_frontier(
             proposals = list(reasoner.propose(graph.view(), deadline=deadline))
         except TimeoutError:
             return "campaign-deadline"
-        except Exception:
+        except Exception as error:
+            state["detail"] = detail_code(error)
             return "reason-failed"
         budget = None
         for proposal in proposals[:MAX_PROPOSALS]:
@@ -242,6 +248,7 @@ def run_frontier(
             budgets.probes_per_intent - len(intent.attempts), spec.probe_count - len(records)
         )
         cause = "probe-generation-failed"
+        detail = None
         if room > 0:
             calls["generate"] += 1
             try:
@@ -258,8 +265,9 @@ def run_frontier(
                 )
             except TimeoutError:
                 return "campaign-deadline"
-            except Exception:
+            except Exception as error:
                 pairs = []
+                detail = detail_code(error)
             for raw, trace in pairs[:room]:
                 if should_stop():
                     return "operator-stop"
@@ -276,7 +284,7 @@ def run_frontier(
                 ):
                     return "goal-reached"
         if not graph.intent(intent_id).attempts:
-            graph.record_failure(intent_id, cause)
+            graph.record_failure(intent_id, cause, detail)
         return None
 
     def conclude_step(intent_id: str) -> tuple[bool, str | None]:
@@ -313,8 +321,8 @@ def run_frontier(
                 raise ValueError("conclude-reply-invalid")
         except TimeoutError:
             return False, "campaign-deadline"
-        except Exception:
-            graph.record_failure(intent_id, "conclude-failed")
+        except Exception as error:
+            graph.record_failure(intent_id, "conclude-failed", detail_code(error))
             return False, None
         fact, _reason = graph.conclude(intent_id, redact(description, secrets), evidence)
         return fact is not None, None
@@ -374,20 +382,20 @@ def run_frontier(
                 if open_now == 0 or (just_concluded and open_now < MIN_OPEN):
                     just_concluded = False
                     if (stop := reason_step()) is not None:
-                        graph.stop(stop)
+                        graph.stop(stop, state.pop("detail", None))
                         continue
                 intent = graph.claim()
                 if intent is None:
                     graph.stop("frontier-exhausted")
                     continue
                 if (stop := explore_step(intent.id)) is not None:
-                    graph.stop(stop)
+                    graph.stop(stop, state.pop("detail", None))
                     continue
                 if not graph.intent(intent.id).attempts:
                     continue  # nothing was observed; the failure is recorded
                 wrote, stop = conclude_step(intent.id)
                 if stop is not None:
-                    graph.stop(stop)
+                    graph.stop(stop, state.pop("detail", None))
                     continue
                 just_concluded = wrote
     finally:

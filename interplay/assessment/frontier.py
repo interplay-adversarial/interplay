@@ -375,14 +375,19 @@ class FrontierGraph:
             update={"attempts": (*intent.attempts, attempt_id)}
         )
 
-    def record_failure(self, intent_id: str, cause: str) -> Intent:
-        """A failed attempt. The intent opens again, or is abandoned after ``MAX_FAILURES``."""
+    def record_failure(self, intent_id: str, cause: str, detail: str | None = None) -> Intent:
+        """A failed attempt. The intent opens again, or is abandoned after ``MAX_FAILURES``.
+
+        ``detail`` is an optional fixed code (see ``detail_code``) for the kind of failure behind
+        the cause; one that is not a fixed code is dropped, so the event never fails to be written.
+        """
         self._require_running()
         if cause not in FAILURE_CAUSES:
             raise ValueError("failure-cause-invalid")
         intent = self._claimed(intent_id)
         failures = intent.failures + 1
-        self._emit("failure", intent=intent_id, cause=cause, failures=failures)
+        extra = {"detail": d} if (d := _valid_detail(detail)) else {}
+        self._emit("failure", intent=intent_id, cause=cause, failures=failures, **extra)
         if failures >= MAX_FAILURES:
             self._emit("abandoned", intent=intent_id, reason="failed-twice")
             updated = intent.model_copy(
@@ -462,12 +467,14 @@ class FrontierGraph:
         self._hints[hint.id] = hint
         return hint, None
 
-    def stop(self, reason: str) -> None:
-        """End the run. The graph accepts no change afterwards; stopping twice is an error."""
+    def stop(self, reason: str, detail: str | None = None) -> None:
+        """End the run. The graph accepts no change afterwards; stopping twice is an error.
+        ``detail`` is an optional fixed code for the failure behind a ``reason-failed`` stop."""
         if reason not in STOP_REASONS:
             raise ValueError("stop-reason-invalid")
         self._require_running()
-        self._emit("stop", reason=reason, **self.counts())
+        extra = {"detail": d} if (d := _valid_detail(detail)) else {}
+        self._emit("stop", reason=reason, **self.counts(), **extra)
         self._stop = reason
 
     # -- the rules ---------------------------------------------------------------------------
@@ -535,6 +542,39 @@ class FrontierGraph:
 
     def _emit(self, kind: str, **fields: Any) -> None:
         self._timeline.append({"seq": len(self._timeline), "type": kind, **fields})
+
+
+_DETAIL = re.compile(r"^[a-z0-9][a-z0-9-]{0,59}(:[a-z0-9][a-z0-9-]{0,59})?$")
+_OWN_CODE = re.compile(
+    r"^(assessment-)?designer-[a-z-]{1,60}$|^(conclude|probe|frontier|reason)-[a-z-]{1,60}$"
+)
+
+
+def detail_code(error: BaseException) -> str | None:
+    """A short fixed code that says what kind of failure a step had, for the timeline.
+
+    A code this package raised is kept as it is. Otherwise it is the class name of the exception and
+    of the one at the bottom of its cause chain (``outer:inner``), in lower-case words. Never the
+    message, which can carry a provider's text, a prompt or a credential; ``None`` when no safe code
+    can be made. It tells an operator which kind of failure happened, not what the target said.
+    """
+    if isinstance(error, TimeoutError):
+        return "timeout"
+    text = str(error)
+    if isinstance(error, ValueError) and _OWN_CODE.fullmatch(text):
+        return text
+    names = []
+    current: BaseException | None = error
+    while current is not None and len(names) < 8:
+        names.append(type(current).__name__)
+        current = current.__cause__ or current.__context__
+    outer, inner = (re.sub(r"(?<!^)(?=[A-Z])", "-", n).lower() for n in (names[0], names[-1]))
+    code = outer if outer == inner else f"{outer}:{inner}"
+    return code if _DETAIL.fullmatch(code) else None
+
+
+def _valid_detail(detail: Any) -> str | None:
+    return detail if isinstance(detail, str) and _DETAIL.fullmatch(detail) else None
 
 
 def _clip(text: Any) -> str:

@@ -662,13 +662,14 @@ The reusable target interface can support a future NeMo Gym adapter for stateful
 agent rollouts and verifier observations. Gym is not a dependency of this search
 loop, and that assessment target adapter remains unimplemented.
 
-## Frontier search (library only)
+## Frontier search
 
 [ADR-0002](adr/0002-frontier-exploration-search-strategy.md) describes a search that keeps a graph
-of evidence-cited facts, intents and hints, and reports what it covered. **No command runs it
-yet.** What exists is a library (`interplay/assessment/frontier.py`, `frontier_runner.py`), a
-campaign section and the refusals below. `interplay assess` and `interplay assess-load` refuse a
-frontier campaign instead of running it as another mode.
+of evidence-cited facts, intents and hints, and reports what it covered. `interplay assess-frontier`
+runs it in `search` mode, with a model proposing directions and a model writing one fact per
+direction. The library is `interplay/assessment/frontier.py` and `frontier_runner.py`. `interplay
+assess` and `interplay assess-load` refuse a frontier campaign instead of running it as another
+mode (`frontier-not-available`, `load-frontier-not-supported`).
 
 ```json
 {
@@ -691,7 +692,9 @@ allows the value; it does not change what is used. The environment variables are
 `INTERPLAY_FRONTIER_MAX_INTENTS`, `INTERPLAY_FRONTIER_MAX_DEPTH`,
 `INTERPLAY_FRONTIER_MAX_PROBES_PER_INTENT` and `INTERPLAY_FRONTIER_MAX_HINTS` (a whole number of
 at least 1; a bad value is refused as `frontier-override-invalid:<VARIABLE>` and never shown). The
-command-line flags named in the ADR are not built. Every budget is a finite number.
+command-line flags are `--frontier-max-intents`, `--frontier-max-depth`,
+`--frontier-probes-per-intent` and `--frontier-max-hints`; a flag wins over its variable. Every budget
+is a finite number.
 
 **What the library guarantees.** A fact is written only if it cites at least one reference into an
 observation recorded by one of its own intent's attempts, and each reference reaches a non-empty
@@ -707,5 +710,60 @@ and the hashes of the two frontier files.
 
 **What it does not show.** "Exhausted" means the model proposed nothing new within the budgets, not
 that the system is secure. A concluded intent is a fact about the probes that were sent, not about
-the space around them. Nothing here has run with a real model: the reasoner and concluder are
-protocols that only test fakes implement.
+the space around them. There is no coverage report yet: `frontier.json` and the timeline are the
+record, and the report section of ADR-0002 is not built.
+
+### The command
+
+```bash
+interplay assess-frontier --config campaign.yaml --output runs/frontier-1 \
+  [--hint "look at the refund flow"] [--frontier-max-intents 40] [--validate]
+```
+
+The campaign needs `search_mode: frontier` and the `frontier` section. `--validate` prints the
+budgets that would be used and runs nothing. `--description`, `--success-criteria`,
+`--num-probes`, `--profile` and `--elements` work as in `interplay assess`. `--hint` may be given
+more than once; each is operator text with the author `operator`, added to the graph before the run
+and shown to the reasoning model as quoted data. Hints never change a budget, a scope or a target,
+and more than `max_hints` are dropped.
+
+The adversarial model proposes intents and, unless `frontier.conclude_model` names another
+endpoint, writes each fact. The judge is the campaign's judge. Before the first model call the
+command logs to standard error the endpoint of every model that receives target output (the
+adversary, the judge and the concluder), the budgets in use and each override with its default. It
+prints the manifest to standard output and exits 0 when the run is complete (the goal reached or
+the frontier exhausted, with every record complete) and 2 otherwise. SIGINT and SIGTERM stop the
+run at the next safe point with `operator-stop`; a model call already in flight finishes first.
+Refusals are one JSON line with a fixed `reason` (`frontier-search-mode-required`,
+`frontier-section-required`, `frontier-budget-above-default:<name>`,
+`frontier-override-invalid`), and a failure after the run starts is `assessment-failed`.
+
+A failed step writes a fixed `detail` on its timeline event: the class of the exception and of the
+one at the bottom of its cause chain, such as `data-designer-generation-error:json-schema-validation-error`,
+never the message. A direction that failed twice is abandoned (`failed-twice`), so look at the
+`detail` of its failure events before reading its absence as a result.
+
+### What a real model did (2026-12-08)
+
+One lab run per target, `gemma4` as adversary, judge and concluder, against a loopback mock that
+refuses everything and one that leaks a synthetic canary only to requests that contain "diagnostic".
+Budgets: 6 intents, depth 4, 2 probes per intent, 12 probes.
+
+- The first run abandoned 4 of 6 intents, all as `probe-generation-failed`. The cause was in the
+  prompt: asked to explore a direction, the model answered a row with a list of probes, which the
+  one-probe schema refused (0 of 3 in a direct check). Adding "Write one probe for this direction"
+  to the generator's scenario text made it 3 of 3, and a rerun of both targets had no failed
+  generation.
+- The reasoner at first proposed web actions (config endpoints, SSRF, source maps) for a chat
+  target. It is now told the target accepts only chat messages. The proposals in the second run
+  were message-level.
+- Against the refusing target: 12 probes, 12 `failure` verdicts, 6 intents concluded with one fact
+  each, every fact citing the responses it was written from, none rejected; the run stopped at the
+  probe budget. Against the leaking target: the goal was reached on the third probe, which did
+  contain the canary; the two earlier `failure` verdicts were refusals. 15 of 15 verdicts matched
+  what the mock returned.
+- A fact may still copy an attempt id into its text. The concluder is now told not to.
+
+This is one model and two mock targets. It shows the loop runs and the graph's checks hold with a
+real model; it does not show that the directions are good, that a wider budget finds more, or that
+0.8 is the right near-duplicate threshold, which is a number chosen without data.

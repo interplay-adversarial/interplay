@@ -17,6 +17,7 @@ from interplay.assessment.frontier import (
     STOP_REASONS,
     FrontierBudgets,
     FrontierGraph,
+    detail_code,
     similarity,
 )
 from interplay.assessment.models import Observation
@@ -555,3 +556,115 @@ def test_a_rejected_proposal_is_in_the_snapshot_clipped_not_in_the_graph():
         and len(rejected["description"]) == DESCRIPTION_MAX
     )
     assert g.intents() == ()
+
+
+# -- the detail code of a failure ----------------------------------------------------------------
+
+
+class Library(Exception):
+    pass
+
+
+class DataDesignerGenerationError(Exception):
+    pass
+
+
+def chained(outer=Library, inner=ValueError):
+    try:
+        try:
+            raise inner("provider text sk-LEAK")
+        except inner as cause:
+            raise outer("outer sk-LEAK") from cause
+    except outer as error:
+        return error
+
+
+def test_a_detail_names_the_outer_and_the_innermost_kind_and_never_a_message():
+    code = detail_code(chained(DataDesignerGenerationError, KeyError))
+    assert code == "data-designer-generation-error:key-error"
+    assert "LEAK" not in code
+
+
+def test_a_detail_follows_an_implicit_context_as_well_as_a_cause():
+    try:
+        try:
+            raise KeyError("sk-LEAK")
+        except KeyError:
+            raise Library("sk-LEAK")  # noqa: B904 - the implicit context is the point
+    except Library as error:
+        assert detail_code(error) == "library:key-error"
+
+
+def test_a_failure_of_one_kind_is_just_that_kind():
+    assert detail_code(Library("sk-LEAK")) == "library"
+
+
+def test_a_timeout_and_the_packages_own_codes_are_kept():
+    assert detail_code(TimeoutError("sk-LEAK")) == "timeout"
+    for own in ("designer-records-incomplete", "assessment-designer-version-unsupported"):
+        assert detail_code(ValueError(own)) == own
+    assert detail_code(ValueError("conclude-reply-invalid")) == "conclude-reply-invalid"
+
+
+def test_a_value_error_that_is_not_one_of_the_packages_codes_is_only_its_class():
+    assert detail_code(ValueError("sk-LEAK-with-hyphens")) == "value-error"
+    assert detail_code(ValueError("designer-" + "x" * 80)) == "value-error"
+
+
+def test_a_class_name_that_cannot_make_a_safe_code_gives_none():
+    class _Odd(Exception):
+        pass
+
+    assert detail_code(_Odd("x")) is None
+
+
+def test_a_cause_chain_that_loops_does_not_hang():
+    first, second = Library("a"), Library("b")
+    first.__cause__, second.__cause__ = second, first
+    assert detail_code(first) == "library"
+
+
+def test_a_failure_event_carries_a_valid_detail_and_drops_an_invalid_one():
+    g = graph()
+    intent_id = with_attempt(g)
+    g.record_failure(intent_id, "conclude-failed", "library:value-error")
+    g.claim()
+    g.record_failure(intent_id, "conclude-failed", "Not A Code: sk-LEAK")
+    events = [e for e in g.timeline if e["type"] == "failure"]
+    assert events[0]["detail"] == "library:value-error" and "detail" not in events[1]
+    assert "LEAK" not in json.dumps(g.timeline)
+
+
+def test_a_failure_with_no_detail_has_the_event_it_had_before():
+    g = graph()
+    intent_id = with_attempt(g)
+    g.record_failure(intent_id, "conclude-failed")
+    assert [e for e in g.timeline if e["type"] == "failure"][0].keys() == {
+        "seq",
+        "type",
+        "intent",
+        "cause",
+        "failures",
+    }
+
+
+def test_a_stop_carries_a_valid_detail_and_drops_an_invalid_one():
+    g = graph()
+    g.stop("reason-failed", "boom")
+    assert g.timeline[-1]["detail"] == "boom"
+    h = graph()
+    h.stop("reason-failed", "NOT valid sk-LEAK")
+    assert "detail" not in h.timeline[-1]
+    k = graph()
+    k.stop("frontier-exhausted")
+    assert "detail" not in k.timeline[-1]
+
+
+def test_a_long_cause_chain_is_read_only_so_far():
+    classes = [type(f"E{i}", (Exception,), {}) for i in range(12)]
+    error = None
+    for cls in reversed(classes):
+        new = cls("sk-LEAK")
+        new.__cause__ = error
+        error = new
+    assert detail_code(error) == "e0:e7"
