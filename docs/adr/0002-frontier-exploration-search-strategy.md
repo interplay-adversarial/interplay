@@ -192,13 +192,16 @@ None. Decision 3's `map` judging rule is deferred to the increment that builds `
 ## Build status
 
 2026-12-07, William asked for the first increment: the offline graph store and a sequential `search`
-runner tested with fakes.
+runner tested with fakes. 2026-12-08, the second: the model-backed reasoner and concluder and the
+command.
 
 | Item | State |
 |---|---|
-| Graph store and validators (decision 2 and 5: evidence-cited facts, duplicate check, status machine, budgets) | Built: `interplay/assessment/frontier.py`, a library with no caller yet |
-| Runner with fake reason, explore, conclude and judge, and every stop reason | Built: `interplay/assessment/frontier_runner.py`, a library function tested with fakes; no command reaches it |
-| `frontier` campaign section and `search_mode: frontier`, refusals with fixed codes | Built, with the budget override rule; the `--frontier-*` flags are not |
+| Graph store and validators (decision 2 and 5: evidence-cited facts, duplicate check, status machine, budgets) | Built: `interplay/assessment/frontier.py` |
+| Runner with fake reason, explore, conclude and judge, and every stop reason | Built: `interplay/assessment/frontier_runner.py`, tested with fakes |
+| `frontier` campaign section and `search_mode: frontier`, refusals with fixed codes | Built, with the budget override rule and the `--frontier-*` flags |
 | `selection_reason` value `explore-intent`, with the compatibility tests | Built |
-| Report section and the injection fixture of decision 7 | Not built |
-| Documentation of what a coverage map does not show | Not built |
+| Reasoner and concluder through DataDesigner, `frontier.conclude_model`, and `interplay assess-frontier` (decisions 1, 3, 5) | Built; run once per mock target with `gemma4` (see "What a real model did" in [assessment.md](../assessment.md#what-a-real-model-did-2026-12-08)) |
+| Failure `detail` codes on timeline events | Built (not in the original design; a failed step's cause was otherwise invisible) |
+| Report section and the injection fixture of decision 7 | Report section not built. The fixture is partly built: tests show a hint and a target response with instruction-shaped text reach the models as quoted data and change no budget; no run with a real model has used such a target |
+| Documentation of what a coverage map does not show | Not built (there is no coverage map yet) |

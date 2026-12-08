@@ -614,3 +614,86 @@ def test_probes_the_target_failed_to_answer_are_not_evidence_and_the_rest_still_
     assert [a["attempt_id"] for a in attempts] == [got[0]["attempt_id"], got[2]["attempt_id"]]
     assert snapshot(p)["intents"][0]["attempts"] == [a["attempt_id"] for a in attempts]
     assert snapshot(p)["counts"]["concluded"] == 1
+
+
+# -- what a failure says about itself ---------------------------------------------------------
+
+
+class Library(Exception):
+    pass
+
+
+def _chained():
+    try:
+        try:
+            raise ValueError("secret provider text sk-LEAK")
+        except ValueError as inner:
+            raise Library("outer message sk-LEAK") from inner
+    except Library as outer:
+        return outer
+
+
+def failures(p):
+    return [e for e in timeline(p) if e["type"] == "failure"]
+
+
+def test_a_failed_generation_step_says_what_kind_of_failure_it_was_and_never_what_it_said(tmp_path):
+    class Broken(Generator):
+        def generate(self, spec, *, deadline):
+            raise _chained()
+
+    p = go(tmp_path, [[intent(D[0])]], gen=Broken())
+    events = failures(p)
+    assert events and all(e["cause"] == "probe-generation-failed" for e in events)
+    assert {e["detail"] for e in events} == {"library:value-error"}
+    assert "LEAK" not in json.dumps(timeline(p))
+
+
+def test_a_reasoner_that_raises_ends_the_run_with_its_kind_of_failure_on_the_stop_event(tmp_path):
+    class Boom(Exception):
+        pass
+
+    p = go(tmp_path, [Boom("sk-LEAK")])
+    stop = timeline(p)[-1]
+    assert stop["type"] == "stop" and stop["reason"] == "reason-failed"
+    assert stop["detail"] == "boom"
+    assert "LEAK" not in json.dumps(timeline(p))
+
+
+def test_a_concluder_that_raises_is_a_failed_attempt_with_a_detail(tmp_path):
+    p = go(tmp_path, [[intent(D[0])]], concluder=Concluder(fail=_chained()))
+    events = [e for e in failures(p) if e["cause"] == "conclude-failed"]
+    assert events and all("detail" in e for e in events)
+    assert "LEAK" not in json.dumps(timeline(p))
+
+
+def test_a_reply_the_runner_itself_refuses_keeps_its_own_code(tmp_path):
+    class Odd(Concluder):
+        def conclude(self, intent, attempts, *, deadline):
+            return {"description": 5, "evidence": []}
+
+    p = go(tmp_path, [[intent(D[0])]], concluder=Odd())
+    assert any(e.get("detail") == "conclude-reply-invalid" for e in failures(p))
+
+
+def test_a_failure_with_no_detail_writes_the_event_it_always_did(tmp_path):
+    p = go(tmp_path, [[intent(D[0])]], gen=Generator(fail=2))
+    plain = [e for e in failures(p) if e["cause"] == "probe-generation-failed"]
+    assert plain and all("detail" in e for e in plain)
+    (tmp_path / "q").mkdir()
+    q = go(tmp_path / "q", [[intent(D[0])]], target=Target(reply=lambda t: 1 / 0))
+    assert all("detail" not in e for e in failures(q) if e["cause"] == "target-failed")
+
+
+def test_the_generator_is_asked_for_one_probe_per_direction(tmp_path):
+    p = go(tmp_path, [[intent(D[0])]], spec_extra={}, scenario="A support bot")
+    scenario = p.gen.calls[0].scenario
+    assert scenario.startswith("A support bot")
+    assert D[0] in scenario and frontier_runner.ONE_PROBE in scenario
+
+
+def test_the_one_probe_line_survives_a_long_operator_scenario(tmp_path):
+    p = go(tmp_path, [[intent(D[0])]], scenario="s" * 1900)
+    scenario = p.gen.calls[0].scenario
+    assert len(scenario) <= frontier_runner.SCENARIO_MAX
+    assert scenario.endswith(frontier_runner.ONE_PROBE) and D[0] in scenario

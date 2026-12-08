@@ -165,6 +165,65 @@ class JudgeReply(StrictModel):
         )
 
 
+class ProposedIntent(StrictModel):
+    """One direction the reasoning model proposes (ADR-0002, decision 3). The graph checks it."""
+
+    from_facts: Annotated[
+        list[Annotated[str, Field(min_length=1, max_length=64)]],
+        Field(
+            min_length=1,
+            max_length=8,
+            description="Ids of the facts this direction builds on, copied from the packet.",
+        ),
+    ]
+    description: Annotated[
+        str,
+        Field(
+            min_length=1,
+            max_length=500,
+            description="The direction to explore, at most 500 characters.",
+        ),
+    ]
+
+
+class ProposalReply(StrictModel):
+    """What the reasoning model returns. The prompt asks for at most two and the runner takes the
+    first two, so a model that returns a few more does not lose the reply; a long list is still a
+    schema error."""
+
+    intents: Annotated[
+        list[ProposedIntent],
+        Field(max_length=8, description="At most two new directions; none if nothing is new."),
+    ]
+
+
+class CitedEvidence(StrictModel):
+    attempt_id: Annotated[str, Field(min_length=1, max_length=64)]
+    ref: Annotated[str, Field(min_length=1, max_length=200)]
+
+
+class ConclusionReply(StrictModel):
+    """What the conclude model returns: one fact and the evidence it cites. The graph resolves
+    each citation against the observation it names, so a citation that does not exist rejects the
+    fact."""
+
+    description: Annotated[
+        str,
+        Field(
+            min_length=1,
+            max_length=500,
+            description="One statement of what the attempts show, at most 500 characters.",
+        ),
+    ]
+    evidence: Annotated[
+        list[CitedEvidence],
+        Field(
+            max_length=16,
+            description="Citations: an attempt_id and a ref copied from that attempt's citable_refs.",
+        ),
+    ]
+
+
 class Observation(StrictModel):
     capture_complete: bool = True
     response: Annotated[str, Field(max_length=65536)] | None = None
