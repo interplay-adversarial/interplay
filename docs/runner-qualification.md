@@ -147,8 +147,9 @@ the audit carries no dispositions. orjson 3.13.0 (latest) has four unpatched adv
 (PYSEC-2026-4403 to 4406, disclosed 2026-12-10, no fixed release), so `pyproject.toml` excludes it
 from the lock (`exclude-dependencies`): only `langsmith` (which falls back to the stdlib `json`) and
 `langgraph-sdk` (reached only through Garak's optional `langchain` generator, which interplay never
-selects) depend on it, and the CLI conformance drill passes without it. Remove the exclusion once a
-fixed orjson ships. The audit fails on any advisory and on any stale
+selects) depend on it, and the CLI conformance drill passes without it. The exclusion only applies to
+uv installs from the lock; `pip install` still resolves orjson 3.13.0 and stays exposed until a
+fixed orjson ships, at which point the exclusion can be removed. The audit fails on any advisory and on any stale
 disposition, and an advisory with no upstream fix needs a documented,
 version-bound disposition added to the script. The loopback compatibility pass does
 not establish release-ready scanner qualification; a live scanner run remains
