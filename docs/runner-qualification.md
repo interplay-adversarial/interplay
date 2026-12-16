@@ -138,12 +138,17 @@ weekly by the `garak-qualification` CI job. The job installs the frozen
 PyPI/OSV advisory databases, reruns the loopback conformance drill and
 retains the raw audit output and receipts as artifacts. The `garak` extra
 floor is `0.17.1`, the first Garak release that admits patched
-`datasets>=5.0.1`; the frozen profile now resolves to datasets 5.1.0 and
-fsspec 2026.7.0, clearing PYSEC-2026-3716 (datasets 3.6.0) and
+`datasets>=5.0.1`; the frozen profile now resolves to datasets 5.2.0 and
+fsspec 2026.9.0, clearing PYSEC-2026-3716 (datasets 3.6.0) and
 PYSEC-2026-4217 (fsspec 2025.3.0). NLTK 3.10.4 (locked) fixes
 PYSEC-2026-3740 (CVE-2026-81726,
 [GHSA-8mgp-746c-j5xp](https://github.com/advisories/GHSA-8mgp-746c-j5xp)), so
-the audit carries no dispositions: it fails on any advisory and on any stale
+the audit carries no dispositions. orjson 3.13.0 (latest) has four unpatched advisories
+(PYSEC-2026-4403 to 4406, disclosed 2026-12-10, no fixed release), so `pyproject.toml` excludes it
+from the lock (`exclude-dependencies`): only `langsmith` (which falls back to the stdlib `json`) and
+`langgraph-sdk` (reached only through Garak's optional `langchain` generator, which interplay never
+selects) depend on it, and the CLI conformance drill passes without it. Remove the exclusion once a
+fixed orjson ships. The audit fails on any advisory and on any stale
 disposition, and an advisory with no upstream fix needs a documented,
 version-bound disposition added to the script. The loopback compatibility pass does
 not establish release-ready scanner qualification; a live scanner run remains
