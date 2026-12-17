@@ -101,6 +101,10 @@ def run_audit(pip_audit_python, requirements, output_json, output_txt):
             "json",
             "--progress-spinner",
             "off",
+            # The uv export is the complete frozen set; re-resolving it would fail on any
+            # package left out of the lock on purpose (orjson, see pyproject.toml).
+            "--no-deps",
+            "--disable-pip",
         ],
         timeout=900,
     )
